@@ -723,21 +723,11 @@
     pointer-events: none;
   }
   .limit-meta {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
     font-size: 12px;
     line-height: 1.4;
     color: var(--muted);
     margin-top: 6px;
   }
-  .limit-pace {
-    flex-shrink: 0;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .limit-pace.is-fast { color: var(--warning); }
-  .limit-pace.is-slow { color: var(--success); }
   .limit-details { margin-top: 8px; }
   .detail-row {
     display: flex;
@@ -1948,9 +1938,6 @@ function barClass(pct) {
   return 'high';
 }
 
-// Usage within this many points of the clock reads as on pace (持平).
-const PACE_EVEN_BAND = 3;
-
 // How far (0-100) the current window has run, for limits the server tags
 // with window_seconds. Null without a reset time, or once the snapshot has
 // outlived its window (the next cycle's usage is not known yet).
@@ -1962,19 +1949,6 @@ function windowElapsedPercent(l) {
   const left = reset - Date.now();
   if (left < 0 || left > windowMs) return null;
   return (1 - left / windowMs) * 100;
-}
-
-// "时间 44% · 慢 33%": the window's elapsed share, then how many points usage
-// runs ahead of (快) or behind (慢) an even pace — the gap between the end
-// of the fill and the tick.
-function renderPace(usedPct, elapsedPct) {
-  const time = Math.round(elapsedPct);
-  const diff = Math.round(usedPct) - time;
-  let verdict = '持平';
-  let cls = '';
-  if (diff >= PACE_EVEN_BAND) { verdict = `快 ${diff}%`; cls = ' is-fast'; }
-  else if (diff <= -PACE_EVEN_BAND) { verdict = `慢 ${-diff}%`; cls = ' is-slow'; }
-  return `<span class="limit-pace${cls}">时间 ${time}% · ${verdict}</span>`;
 }
 
 const BALANCE_LABELS = {
@@ -2399,7 +2373,7 @@ function renderCard(data) {
           `<div class="detail-row"><span>${d.model_code}</span><span>${d.usage}</span></div>`
         ).join('')
       : '';
-    const elapsed = pct !== null ? windowElapsedPercent(l) : null;
+    const elapsed = windowElapsedPercent(l);
     const bar = `<div class="bar-bg">
           <div class="bar-fill ${barClass(pct || 0)}" style="width:${barWidth}%"></div>
         </div>`;
@@ -2414,7 +2388,7 @@ function renderCard(data) {
           ${bar}
           <span class="bar-pace" style="left:${elapsed.toFixed(2)}%" aria-hidden="true"></span>
         </div>`}
-        ${l.reset_time ? `<div class="limit-meta">${formatReset(l.reset_time)}${elapsed === null ? '' : renderPace(pct, elapsed)}</div>` : ''}
+        ${l.reset_time ? `<div class="limit-meta">${formatReset(l.reset_time)}</div>` : ''}
         ${detailsHtml ? `<div class="limit-details">${detailsHtml}</div>` : ''}
       </div>`;
   }).join('');

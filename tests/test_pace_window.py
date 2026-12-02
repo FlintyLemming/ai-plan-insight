@@ -161,15 +161,17 @@ INDEX_HTML = Path(__file__).resolve().parents[1] / "ai_plan_insight" / "index.ht
 
 def test_dashboard_draws_tick_only_for_tagged_limits():
     html = INDEX_HTML.read_text(encoding="utf-8")
-    fn = html[html.index("function windowElapsedPercent(l)"):html.index("function renderPace(")]
+    fn = html[html.index("function windowElapsedPercent(l)"):html.index("const BALANCE_LABELS")]
     assert "if (!l.window_seconds || !l.reset_time) return null;" in fn
     # A snapshot older than its window says nothing about the new cycle.
     assert "if (left < 0 || left > windowMs) return null;" in fn
     start = html.index("  // Rate-limit card")
     card = html[start:html.index("  const subtitle = data.membership_level", start)]
-    assert "const elapsed = pct !== null ? windowElapsedPercent(l) : null;" in card
+    assert "const elapsed = windowElapsedPercent(l);" in card
     assert '<span class="bar-pace" style="left:${elapsed.toFixed(2)}%" aria-hidden="true"></span>' in card
-    assert "renderPace(pct, elapsed)" in card
+    # The tick speaks for itself: no "时间 X% · 快/慢 Y%" text under the bar.
+    assert '<div class="limit-meta">${formatReset(l.reset_time)}</div>' in card
+    assert "limit-pace" not in html
 
 
 def test_pace_tick_overhangs_bar_and_is_cut_out_of_the_fill():
@@ -180,15 +182,3 @@ def test_pace_tick_overhangs_bar_and_is_cut_out_of_the_fill():
     assert "top: -3px;" in css and "bottom: -3px;" in css
     assert "background: var(--ink);" in css
     assert "box-shadow: 0 0 0 2px var(--surface-card);" in css
-
-
-def test_pace_verdict_wording_and_colours():
-    html = INDEX_HTML.read_text(encoding="utf-8")
-    fn = html[html.index("function renderPace("):html.index("const BALANCE_LABELS")]
-    assert "const PACE_EVEN_BAND = 3;" in html
-    assert "verdict = `快 ${diff}%`; cls = ' is-fast';" in fn
-    assert "verdict = `慢 ${-diff}%`; cls = ' is-slow';" in fn
-    assert "let verdict = '持平';" in fn
-    assert "时间 ${time}% · ${verdict}" in fn
-    assert ".limit-pace.is-fast { color: var(--warning); }" in html
-    assert ".limit-pace.is-slow { color: var(--success); }" in html
