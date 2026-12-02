@@ -17,6 +17,9 @@ class LimitResponse(BaseModel):
     reset_time: str | None = None
     usage_details: list[UsageDetailResponse] = []
     limit_type: str = ""
+    # See LimitDetail.window_seconds: present only on limits whose bar shows
+    # the time-progress tick.
+    window_seconds: int | None = None
 
 
 class TokenUsageResponse(BaseModel):

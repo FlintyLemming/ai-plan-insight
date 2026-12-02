@@ -1,6 +1,9 @@
 import httpx
 from datetime import datetime, timezone, timedelta
-from ..models import UsageInfo, LimitDetail, TokenUsagePeriod, HistoryModelUsage, HistoryUsagePeriod
+from ..models import (
+    UsageInfo, LimitDetail, TokenUsagePeriod, HistoryModelUsage, HistoryUsagePeriod,
+    WEEK_SECONDS,
+)
 from .base import BaseProvider
 
 
@@ -197,6 +200,11 @@ class BigModelProvider(BaseProvider):
                 used = str(limit.get("percentage", 0))
                 remaining = str(100 - limit.get("percentage", 0))
 
+            # Only the weekly token quota gets the time-progress tick; the 5h
+            # window and the monthly MCP count do not.
+            is_weekly_tokens = (
+                limit_type == "TOKENS_LIMIT" and time_unit == "week" and duration == 1
+            )
             limits.append(
                 LimitDetail(
                     duration=duration,
@@ -206,6 +214,7 @@ class BigModelProvider(BaseProvider):
                     remaining=remaining,
                     reset_time=reset_time,
                     limit_type=limit_type,
+                    window_seconds=WEEK_SECONDS if is_weekly_tokens else None,
                 )
             )
 

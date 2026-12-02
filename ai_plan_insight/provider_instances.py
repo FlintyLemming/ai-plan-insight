@@ -162,6 +162,7 @@ class V2RuntimeManager:
                 limit=lim.limit, used=lim.used, remaining=lim.remaining,
                 reset_time=lim.reset_time.isoformat() if lim.reset_time else None,
                 usage_details=details, limit_type=lim.limit_type,
+                window_seconds=lim.window_seconds,
             ))
 
         token_usage = [

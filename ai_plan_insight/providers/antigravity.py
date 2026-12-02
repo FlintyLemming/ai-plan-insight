@@ -1,6 +1,6 @@
 import httpx
 from datetime import datetime
-from ..models import UsageInfo, LimitDetail
+from ..models import UsageInfo, LimitDetail, WEEK_SECONDS
 from .base import BaseProvider
 
 
@@ -198,6 +198,7 @@ class AntigravityProvider(BaseProvider):
                     reset_time=earliest_reset,
                     limit_type="PERCENT",
                     usage_details=[],
+                    window_seconds=WEEK_SECONDS,
                 )
             )
 

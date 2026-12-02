@@ -1,6 +1,9 @@
 from pydantic import BaseModel
 from datetime import datetime
 
+# Window length tagged on weekly limits that show a time-progress tick.
+WEEK_SECONDS = 7 * 24 * 3600
+
 
 class UsageDetail(BaseModel):
     """Detail of usage for a specific model/feature."""
@@ -18,6 +21,10 @@ class LimitDetail(BaseModel):
     reset_time: datetime | None = None
     usage_details: list[UsageDetail] = []
     limit_type: str = ""  # e.g. "TIME_LIMIT", "TOKENS_LIMIT"
+    # Length of the fixed window that ends at reset_time. The dashboard draws
+    # a time-progress tick on the bar of every limit that carries it, so set it
+    # only on the windows that should get one.
+    window_seconds: int | None = None
 
 
 class TokenUsagePeriod(BaseModel):

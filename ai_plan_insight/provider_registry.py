@@ -13,6 +13,7 @@ from typing import Any, Type
 from . import provider_types
 from .config import ProviderConfig
 from .instance_config import V2InstanceConfig
+from .models import WEEK_SECONDS
 from .api_schemas import (
     UsageResponse,
     LimitResponse,
@@ -87,8 +88,11 @@ def _convert_claude(instance_id: str, title: str, payload: ClaudePushRequest) ->
                 used=str(int(payload.seven_day.utilization)),
                 remaining=str(int(100 - payload.seven_day.utilization)),
                 reset_time=payload.seven_day.resets_at,
+                window_seconds=WEEK_SECONDS,
             )
         )
+    # The Fable window resets with seven_day but deliberately gets no
+    # time-progress tick (no window_seconds).
     if payload.fable is not None:
         limits.append(
             LimitResponse(
@@ -226,6 +230,7 @@ def _convert_antigravity(instance_id: str, title: str, payload: AntigravityPushR
                 remaining=_fmt_num(100 - used),
                 reset_time=w.resets_at,
                 limit_type="PERCENT",
+                window_seconds=WEEK_SECONDS if w.window == "weekly" else None,
             )
         )
     return UsageResponse(
