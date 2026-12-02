@@ -194,6 +194,9 @@ class UsageReportRequest(BaseModel):
     source_id: str | None = None
     source_label: str | None = None
     reported_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    agent_version: str | None = None
+    tokscale_version: str | None = None
+    agent_platform: str | None = None
     points: list[UsagePoint] = Field(default_factory=list)
 
 

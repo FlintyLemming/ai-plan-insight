@@ -41,7 +41,10 @@ CREATE TABLE IF NOT EXISTS source (
     auth_valid         INTEGER NOT NULL DEFAULT 0,
     last_auth_at       TEXT,
     stale_dismissed_at TEXT,
-    last_ip            TEXT
+    last_ip            TEXT,
+    agent_version      TEXT,
+    tokscale_version   TEXT,
+    agent_platform     TEXT
 )
 """
 
@@ -50,7 +53,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
     Also back-fills columns added after the initial schema: `source.frozen_before`,
     `source.auth_valid`, `source.last_auth_at`, `source.stale_dismissed_at`,
-    `source.last_ip`, and the three token-breakdown columns on `usage_point`
+    `source.last_ip`, `source.agent_version`, `source.tokscale_version`,
+    `source.agent_platform`, and the three token-breakdown columns on `usage_point`
     (cache_read_tokens, cache_write_tokens, reasoning_tokens). Each is added
     via ALTER TABLE only if absent, so existing databases upgrade in place
     without a manual migration.
@@ -69,6 +73,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE source ADD COLUMN stale_dismissed_at TEXT")
     if "last_ip" not in cols:
         conn.execute("ALTER TABLE source ADD COLUMN last_ip TEXT")
+    if "agent_version" not in cols:
+        conn.execute("ALTER TABLE source ADD COLUMN agent_version TEXT")
+    if "tokscale_version" not in cols:
+        conn.execute("ALTER TABLE source ADD COLUMN tokscale_version TEXT")
+    if "agent_platform" not in cols:
+        conn.execute("ALTER TABLE source ADD COLUMN agent_platform TEXT")
     usage_cols = {row[1] for row in conn.execute("PRAGMA table_info(usage_point)")}
     for col in ("cache_read_tokens", "cache_write_tokens", "reasoning_tokens"):
         if col not in usage_cols:
@@ -95,6 +105,9 @@ def upsert_points(
     reported_at: str | None = None,
     now: str | None = None,
     last_ip: str | None = None,
+    agent_version: str | None = None,
+    tokscale_version: str | None = None,
+    agent_platform: str | None = None,
 ) -> tuple[int, int]:
     """Apply one snapshot payload for one source in the caller's transaction.
 
@@ -166,18 +179,35 @@ def upsert_points(
         if new_frozen is None or effective > new_frozen:
             new_frozen = effective
     clean_ip = (last_ip or "").strip() or None
+    clean_agent_version = (agent_version or "").strip()[:64] or None
+    clean_tokscale_version = (tokscale_version or "").strip()[:64] or None
+    clean_agent_platform = (agent_platform or "").strip()[:64] or None
     # A fresh report also re-arms the stale alert: any dismissal only holds
     # until the device comes back, so the next outage alerts again.
     conn.execute(
-        "INSERT INTO source (source_id, label, last_seen, frozen_before, last_ip) "
-        "VALUES (?, ?, ?, ?, ?) "
+        "INSERT INTO source "
+        "(source_id, label, last_seen, frozen_before, last_ip, "
+        " agent_version, tokscale_version, agent_platform) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(source_id) DO UPDATE SET "
         "label=COALESCE(excluded.label, source.label), "
         "last_seen=excluded.last_seen, "
         "frozen_before=excluded.frozen_before, "
         "last_ip=COALESCE(excluded.last_ip, source.last_ip), "
+        "agent_version=COALESCE(excluded.agent_version, source.agent_version), "
+        "tokscale_version=COALESCE(excluded.tokscale_version, source.tokscale_version), "
+        "agent_platform=COALESCE(excluded.agent_platform, source.agent_platform), "
         "stale_dismissed_at=NULL",
-        (source_id, source_label, ts, new_frozen, clean_ip),
+        (
+            source_id,
+            source_label,
+            ts,
+            new_frozen,
+            clean_ip,
+            clean_agent_version,
+            clean_tokscale_version,
+            clean_agent_platform,
+        ),
     )
     return written, dropped
 
@@ -410,7 +440,8 @@ def list_usage_sources(
 
     source_rows = conn.execute(
         "SELECT source_id, label, last_seen, frozen_before, auth_valid, "
-        "       last_auth_at, stale_dismissed_at, last_ip "
+        "       last_auth_at, stale_dismissed_at, last_ip, "
+        "       agent_version, tokscale_version, agent_platform "
         "FROM source "
         "WHERE last_seen IS NOT NULL "
         "ORDER BY source_id"
@@ -482,6 +513,9 @@ def list_usage_sources(
         last_auth_at,
         stale_dismissed_at,
         last_ip,
+        agent_version,
+        tokscale_version,
+        agent_platform,
     ) in source_rows:
         seen_at = _parse_iso_dt(last_seen)
         is_stale = (seen_at is not None) and ((ref - seen_at) > STALE_THRESHOLD)
@@ -504,6 +538,9 @@ def list_usage_sources(
             "last_auth_at": last_auth_at,
             "frozen_before": frozen_before,
             "last_ip": last_ip,
+            "agent_version": agent_version,
+            "tokscale_version": tokscale_version,
+            "agent_platform": agent_platform,
             "first_date": stats.get("first_date"),
             "last_date": stats.get("last_date"),
             "active_days": stats.get("active_days", 0),

@@ -16,7 +16,14 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from . import admin_auth, config_store, provider_types, usage_store
+from . import (
+    admin_auth,
+    agent_releases,
+    agent_scripts,
+    config_store,
+    provider_types,
+    usage_store,
+)
 from .instance_config import V2InstanceConfig, _INSTANCE_ID_RE, _validate_instance
 from .provider_registry import build_fetch_provider, get_push_request_model
 
@@ -125,6 +132,21 @@ class TestConnectionRequest(BaseModel):
     mode: str
     instance_id: str = ""
     credentials: dict[str, str] = Field(default_factory=dict)
+
+
+class AgentSettingsRequest(BaseModel):
+    public_base_url: str = ""
+    github_repo: str = config_store.AGENT_DEFAULT_GITHUB_REPO
+    desired_agent_version: str = ""
+    desired_tokscale_version: str = ""
+    auto_update_enabled: bool = True
+
+
+class EnrollTokenRequest(BaseModel):
+    source_id: str | None = None
+    source_label: str | None = None
+    ttl_seconds: int = Field(default=600, ge=60, le=86400)
+    max_uses: int = Field(default=1, ge=1, le=100)
 
 
 # ── public ────────────────────────────────────────────────────
@@ -360,6 +382,104 @@ async def restore_usage_source_stale(source_id: str):
     if not found:
         raise HTTPException(status_code=404, detail=f"上报来源 {source_id} 不存在")
     return {"ok": True}
+
+
+# ── agent distribution & enrollment ───────────────────────────
+
+def _get_agent_release_service() -> agent_releases.AgentReleaseService:
+    from . import web  # lazy: web imports admin_api at import time
+
+    return agent_releases.get_release_service(web.resolve_usage_db_path())
+
+
+def _build_agent_settings_response(conn, settings: dict[str, Any]) -> dict[str, Any]:
+    svc = _get_agent_release_service()
+    status = svc.get_cached_status(settings)
+    secret, _ = config_store.get_push_auth(conn)
+    return {
+        "public_base_url": settings["public_base_url"],
+        "github_repo": settings["github_repo"],
+        "desired_agent_version": settings["desired_agent_version"],
+        "desired_tokscale_version": settings["desired_tokscale_version"],
+        "auto_update_enabled": bool(settings["auto_update_enabled"]),
+        "resolved_agent_version": status["resolved_agent_version"],
+        "resolved_tokscale_version": status["resolved_tokscale_version"],
+        "manifest_cached_at": status["manifest_cached_at"],
+        "manifest_error": status["manifest_error"],
+        "push_auth_configured": bool(secret),
+    }
+
+
+@protected.get("/agent/settings")
+async def get_agent_settings():
+    with closing_conn() as conn:
+        settings = config_store.get_agent_settings(conn)
+        return _build_agent_settings_response(conn, settings)
+
+
+@protected.put("/agent/settings")
+async def put_agent_settings(req: AgentSettingsRequest):
+    with closing_conn() as conn:
+        before = config_store.get_agent_settings(conn)
+        try:
+            updated = config_store.set_agent_settings(
+                conn,
+                public_base_url=req.public_base_url,
+                github_repo=req.github_repo,
+                desired_agent_version=req.desired_agent_version,
+                desired_tokscale_version=req.desired_tokscale_version,
+                auto_update_enabled=req.auto_update_enabled,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+
+        upstream_changed = (
+            before["github_repo"] != updated["github_repo"]
+            or before["desired_agent_version"] != updated["desired_agent_version"]
+            or before["desired_tokscale_version"] != updated["desired_tokscale_version"]
+        )
+        if upstream_changed:
+            _get_agent_release_service().clear_cache()
+
+        return _build_agent_settings_response(conn, updated)
+
+
+@protected.post("/agent/refresh-manifest")
+async def refresh_agent_manifest():
+    with closing_conn() as conn:
+        settings = config_store.get_agent_settings(conn)
+    svc = _get_agent_release_service()
+    await svc.refresh_metadata(settings, force=True)
+    with closing_conn() as conn:
+        return _build_agent_settings_response(conn, settings)
+
+
+@protected.post("/agent/enroll-token")
+async def create_agent_enroll_token(req: EnrollTokenRequest, request: Request):
+    with closing_conn() as conn:
+        try:
+            minted = config_store.create_enroll_token(
+                conn,
+                source_id=req.source_id,
+                source_label=req.source_label,
+                ttl_seconds=req.ttl_seconds,
+                max_uses=req.max_uses,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        settings = config_store.get_agent_settings(conn)
+
+    base_url = agent_scripts.resolve_public_base_url(
+        request, str(settings["public_base_url"])
+    )
+    return {
+        "token": minted["token"],
+        "expires_at": minted["expires_at"],
+        "max_uses": minted["max_uses"],
+        "source_id": minted["source_id"],
+        "source_label": minted["source_label"],
+        "commands": agent_scripts.build_install_commands(base_url, str(minted["token"])),
+    }
 
 
 # ── model aliases ─────────────────────────────────────────────

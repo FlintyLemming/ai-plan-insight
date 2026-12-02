@@ -6,13 +6,23 @@ from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from pydantic import BaseModel, Field
 
 INDEX_HTML = (Path(__file__).parent / "index.html").read_text(encoding="utf-8")
 ADMIN_HTML = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
 
-from . import admin_auth, config_migration, config_store, pricing, usage_store
+from . import (
+    admin_auth,
+    agent_releases,
+    agent_scripts,
+    config_migration,
+    config_store,
+    pricing,
+    usage_store,
+)
 from .api_schemas import UsageReportRequest, UsageTimeseriesResponse
 from .config_service import ConfigService
 from .instance_config import DEFAULT_CONFIG_PATH, load_v2_config
@@ -38,6 +48,9 @@ _v2_manager = None  # type: V2RuntimeManager | None
 # USD pricing (LiteLLM → OpenRouter → models.dev fallback chain); None until
 # lifespan initializes it, and tests may monkeypatch it with a stub.
 _pricing_service: pricing.PricingService | None = None
+
+# Per-IP rate limiter for public POST /api/agent/enroll attempts.
+enroll_rate_limiter = admin_auth.LoginRateLimiter()
 
 
 def resolve_usage_db_path() -> Path:
@@ -180,7 +193,11 @@ app = FastAPI(title="AI Plan Insight", lifespan=lifespan)
 @app.middleware("http")
 async def no_store_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api/") or request.url.path in ("/", "/admin"):
+    if (
+        request.url.path.startswith("/api/")
+        or request.url.path.startswith("/agent/")
+        or request.url.path in ("/", "/admin")
+    ):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -237,6 +254,17 @@ async def report_usage(req: UsageReportRequest, request: Request):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     client_ip = _extract_client_ip(request)
+    agent_version = (
+        req.agent_version or request.headers.get("X-Agent-Version") or ""
+    ).strip() or None
+    tokscale_version = (
+        req.tokscale_version or request.headers.get("X-Tokscale-Version") or ""
+    ).strip() or None
+    agent_platform = (
+        req.agent_platform or request.headers.get("X-Agent-Platform") or ""
+    ).strip() or None
+
+    agent_settings: dict | None = None
     try:
         with closing(_usage_conn()) as conn:
             written, dropped = usage_store.upsert_points(
@@ -246,11 +274,18 @@ async def report_usage(req: UsageReportRequest, request: Request):
                 [p.model_dump() for p in req.points],
                 reported_at=req.reported_at,
                 last_ip=client_ip,
+                agent_version=agent_version,
+                tokscale_version=tokscale_version,
+                agent_platform=agent_platform,
             )
             usage_store.update_source_auth(
                 conn, req.source_id, is_valid, datetime.now().astimezone().isoformat()
             )
             conn.commit()
+            try:
+                agent_settings = config_store.get_agent_settings(conn)
+            except sqlite3.Error:
+                agent_settings = None
     except Exception as e:
         logger.error("usage report failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
@@ -258,7 +293,193 @@ async def report_usage(req: UsageReportRequest, request: Request):
         logger.info(
             "usage report from %s: dropped %d point(s) for frozen days", req.source_id, dropped
         )
-    return {"ok": True, "upserted": written, "dropped": dropped}
+
+    response_payload: dict = {"ok": True, "upserted": written, "dropped": dropped}
+    if agent_settings and agent_settings.get("auto_update_enabled"):
+        try:
+            svc = agent_releases.get_release_service(resolve_usage_db_path())
+            cached = svc.get_cached_status(agent_settings)
+            target_agent = str(
+                agent_settings.get("desired_agent_version")
+                or cached.get("resolved_agent_version")
+                or ""
+            )
+            target_tokscale = str(
+                agent_settings.get("desired_tokscale_version")
+                or cached.get("resolved_tokscale_version")
+                or ""
+            )
+            if target_agent or target_tokscale:
+                base_url = agent_scripts.resolve_public_base_url(
+                    request, str(agent_settings.get("public_base_url") or "")
+                )
+                response_payload["update"] = {
+                    "agent_version": target_agent,
+                    "tokscale_version": target_tokscale,
+                    "manifest_url": f"{base_url}/api/agent/manifest.json",
+                }
+        except Exception as e:
+            logger.debug("skipping update hint on usage report: %s", e)
+    return response_payload
+
+
+# ── agent distribution & enrollment (public) ──────────────────
+
+class AgentEnrollRequest(BaseModel):
+    token: str = Field(min_length=1)
+    hostname: str | None = None
+    platform: str | None = None
+
+
+def _load_agent_settings() -> dict:
+    with closing(_usage_conn()) as conn:
+        return config_store.get_agent_settings(conn)
+
+
+@app.post("/api/agent/enroll")
+async def enroll_agent(req: AgentEnrollRequest, request: Request):
+    """Exchange a short-lived enrollment token for agent configuration."""
+    ip = _extract_client_ip(request) or "unknown"
+    if enroll_rate_limiter.is_locked(ip):
+        raise HTTPException(status_code=429, detail="尝试过于频繁，请稍后再试")
+
+    with closing(_usage_conn()) as conn:
+        status, preset = config_store.consume_enroll_token(conn, req.token)
+        if status == "invalid":
+            enroll_rate_limiter.record_failure(ip)
+            raise HTTPException(status_code=401, detail="无效的安装凭证")
+        if status in ("expired", "exhausted"):
+            enroll_rate_limiter.record_failure(ip)
+            detail = "安装凭证已过期" if status == "expired" else "安装凭证使用次数已耗尽"
+            raise HTTPException(status_code=410, detail=detail)
+
+        enroll_rate_limiter.record_success(ip)
+        secret, _ = config_store.get_push_auth(conn)
+        settings = config_store.get_agent_settings(conn)
+
+    base_url = agent_scripts.resolve_public_base_url(
+        request, str(settings["public_base_url"])
+    )
+    preset = preset or {}
+    source_id = preset.get("source_id") or config_store.sanitize_source_id(req.hostname)
+    source_label = preset.get("source_label")
+    return {
+        "insight_url": base_url,
+        "auth_token": secret or None,
+        "source_id": source_id,
+        "source_label": source_label,
+        "manifest_url": f"{base_url}/api/agent/manifest.json",
+        "auto_update": bool(settings["auto_update_enabled"]),
+    }
+
+
+@app.get("/api/agent/manifest.json")
+async def get_agent_manifest_json(request: Request):
+    settings = _load_agent_settings()
+    base_url = agent_scripts.resolve_public_base_url(
+        request, str(settings["public_base_url"])
+    )
+    svc = agent_releases.get_release_service(resolve_usage_db_path())
+    manifest = await svc.get_manifest(base_url, settings)
+    if not manifest["agent"]["version"] and not manifest["tokscale"]["version"]:
+        cached = svc.get_cached_status(settings)
+        raise HTTPException(
+            status_code=503,
+            detail=cached.get("manifest_error") or "暂无可用发布元数据",
+        )
+    return manifest
+
+
+@app.get("/api/agent/manifest.env", response_class=PlainTextResponse)
+async def get_agent_manifest_env(request: Request, platform: str | None = None):
+    try:
+        target = agent_releases.validate_platform(platform)
+    except agent_releases.InvalidReleaseRequestError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    settings = _load_agent_settings()
+    base_url = agent_scripts.resolve_public_base_url(
+        request, str(settings["public_base_url"])
+    )
+    svc = agent_releases.get_release_service(resolve_usage_db_path())
+    manifest = await svc.get_manifest(base_url, settings)
+
+    agent_ver = manifest["agent"]["version"]
+    agent_asset = manifest["agent"]["assets"].get(target)
+    if not agent_ver or not agent_asset:
+        raise HTTPException(
+            status_code=503,
+            detail=f"no agent release asset available for platform {target}",
+        )
+
+    tok_ver = manifest["tokscale"]["version"]
+    tok_asset = manifest["tokscale"]["assets"].get(target) or {}
+
+    def _clean(v: str | None) -> str:
+        return (v or "").replace("\r", "").replace("\n", "")
+
+    lines = [
+        f"AGENT_VERSION={_clean(agent_ver)}",
+        f"AGENT_FILENAME={_clean(agent_asset.get('filename'))}",
+        f"AGENT_URL={_clean(agent_asset.get('url'))}",
+        f"AGENT_SHA256={_clean(agent_asset.get('sha256'))}",
+        f"TOKSCALE_VERSION={_clean(tok_ver if tok_asset else '')}",
+        f"TOKSCALE_FILENAME={_clean(tok_asset.get('filename'))}",
+        f"TOKSCALE_URL={_clean(tok_asset.get('url'))}",
+        f"TOKSCALE_SHA256={_clean(tok_asset.get('sha256'))}",
+        f"TOKSCALE_SHA512={_clean(tok_asset.get('sha512'))}",
+    ]
+    return PlainTextResponse(
+        content="\n".join(lines) + "\n",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/agent/download/{component}/{version}/{filename}")
+async def download_agent_asset(component: str, version: str, filename: str):
+    settings = _load_agent_settings()
+    svc = agent_releases.get_release_service(resolve_usage_db_path())
+    try:
+        file_path = await svc.get_or_fetch_asset(component, version, filename, settings)
+    except agent_releases.InvalidReleaseRequestError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except agent_releases.ReleaseNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (agent_releases.ReleaseError, httpx.HTTPError) as e:
+        logger.error("agent asset download proxy failed (%s/%s/%s): %s", component, version, filename, e)
+        raise HTTPException(status_code=502, detail=str(e))
+    return FileResponse(
+        path=file_path,
+        filename=filename,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/agent/install.sh", response_class=PlainTextResponse)
+async def get_install_sh(request: Request):
+    settings = _load_agent_settings()
+    base_url = agent_scripts.resolve_public_base_url(
+        request, str(settings["public_base_url"])
+    )
+    return PlainTextResponse(
+        content=agent_scripts.render_install_sh(base_url),
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/agent/install.ps1", response_class=PlainTextResponse)
+async def get_install_ps1(request: Request):
+    settings = _load_agent_settings()
+    base_url = agent_scripts.resolve_public_base_url(
+        request, str(settings["public_base_url"])
+    )
+    return PlainTextResponse(
+        content=agent_scripts.render_install_ps1(base_url),
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/sources/stale")

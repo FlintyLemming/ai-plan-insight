@@ -919,6 +919,105 @@
     font-size: 11px;
     color: var(--muted);
   }
+  .version-cell-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .version-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: var(--rounded-pill);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    background: var(--hairline-soft);
+    color: var(--body);
+  }
+  .version-pill.warn {
+    background: var(--warning-soft);
+    border: 1px solid var(--warning-line);
+    color: var(--warning);
+  }
+  .version-outdated {
+    color: var(--warning);
+    font-weight: 500;
+  }
+
+  /* ---- Agent release settings sub-panel ---- */
+  .subpanel {
+    border-top: 1px solid var(--hairline);
+    background: var(--surface-card);
+  }
+  .subpanel-head {
+    display: flex;
+    align-items: center;
+    background: var(--canvas-soft);
+    transition: background-color 0.12s ease;
+  }
+  .subpanel-head:hover { background: var(--hairline-soft); }
+  .subpanel.is-open > .subpanel-head { border-bottom: 1px solid var(--hairline); }
+  .subpanel-toggle {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: auto;
+    padding: 12px 16px;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 10px;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    white-space: normal;
+  }
+  .subpanel-toggle:hover { border-color: transparent; }
+  .subpanel-toggle:active { background: transparent; }
+  .subpanel.is-open > .subpanel-head .panel-chevron { transform: rotate(0deg); }
+  .subpanel-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .agent-resolved-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .agent-resolved-bar .source-metric {
+    background: var(--canvas-soft);
+  }
+  .agent-resolved-time {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .inline-alert {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    border-radius: var(--rounded-md);
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    border: 1px solid var(--hairline);
+    background: var(--canvas-soft);
+    color: var(--ink);
+  }
+  .inline-alert.warn {
+    border-color: var(--warning-line);
+    background: var(--warning-soft);
+  }
+  .inline-alert.err {
+    border-color: var(--error-line);
+    background: var(--error-soft);
+    color: var(--error);
+  }
 
   /* ---- Modal ---- */
   .backdrop {
@@ -931,7 +1030,29 @@
     border-radius: var(--rounded-lg); width: 100%; max-width: 560px;
     overflow: hidden;
   }
+  .modal.modal-wide { max-width: 660px; }
   .modal-head { padding: 20px 24px 0; }
+  .modal-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .modal-close-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+  }
+  .modal-close-btn:hover {
+    color: var(--ink);
+    background: var(--canvas-soft);
+    border-color: var(--hairline);
+  }
   .modal-body { padding: 20px 24px 4px; }
   .modal-actions {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
@@ -947,6 +1068,72 @@
     border-radius: var(--rounded-md);
   }
   .modal-error:not(:empty) { margin: 0 24px 16px; font-size: 13px; }
+  .enroll-result {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--hairline);
+  }
+  .enroll-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .enroll-meta-badges {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .cmd-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cmd-block {
+    border: 1px solid var(--hairline);
+    border-radius: var(--rounded-md);
+    background: var(--canvas-soft);
+    overflow: hidden;
+  }
+  .cmd-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    background: var(--surface-card);
+    border-bottom: 1px solid var(--hairline-soft);
+  }
+  .cmd-block-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .cmd-copy-btn {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .cmd-copy-btn.copied {
+    color: var(--success);
+    border-color: var(--success);
+  }
+  .cmd-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: all;
+  }
 
   /* ---- Footer ---- */
   .site-footer { margin-top: 80px; border-top: 1px solid var(--hairline); }
@@ -977,6 +1164,7 @@
     h1 { font-size: 36px; letter-spacing: -1px; }
     .page-lede { font-size: 15px; margin-top: 10px; }
     .panel-toggle { padding: 16px 24px; }
+    .subpanel-toggle { padding: 14px 24px; }
     .panel-heading {
       flex-direction: row;
       align-items: baseline;
@@ -1162,12 +1350,13 @@
               </button>
               <div class="panel-head-actions">
                 <button id="usage-sources-refresh-btn" type="button">刷新</button>
+                <button class="primary" id="agent-install-btn" type="button">安装新设备</button>
               </div>
             </div>
             <div class="panel-collapse" id="usage-sources-content" hidden>
               <div class="panel-intro">
                 <p class="section-desc">
-                  通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、最近 IP、历史冻结边界与常用模型。
+                  通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型。
                 </p>
               </div>
               <div class="table-scroll">
@@ -1175,6 +1364,7 @@
                   <thead>
                     <tr>
                       <th>机器</th>
+                      <th>版本</th>
                       <th>状态</th>
                       <th>推送认证</th>
                       <th>最后上报</th>
@@ -1187,9 +1377,80 @@
                 </table>
               </div>
               <p class="muted panel-empty" id="usage-sources-empty" style="display:none;">
-                还没有收到任何机器的用量上报。配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code> 后会自动出现在这里。
+                还没有收到任何机器的用量上报。点右上角「安装新设备」生成一键安装命令，或配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code>。
               </p>
               <p class="error panel-empty" id="usage-sources-error" style="display:none;"></p>
+
+              <div class="subpanel" id="agent-release-settings">
+                <div class="subpanel-head">
+                  <button type="button" class="subpanel-toggle" id="agent-settings-toggle-btn" aria-expanded="false" aria-controls="agent-settings-content">
+                    <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
+                    <span class="panel-heading">
+                      <span class="panel-title-row">
+                        <span class="subpanel-title">发布与更新设置</span>
+                        <span class="dirty-dot" id="dirty-agent-settings" hidden>未保存</span>
+                      </span>
+                      <span class="panel-summary" id="summary-agent-settings">加载中…</span>
+                    </span>
+                  </button>
+                </div>
+                <div class="subpanel-collapse" id="agent-settings-content" hidden>
+                  <div class="panel-body">
+                    <div class="inline-alert err" id="agent-manifest-error" hidden></div>
+                    <div class="agent-resolved-bar">
+                      <div class="source-metric">
+                        <div class="source-metric-label">当前解析 Agent 版本</div>
+                        <div class="source-metric-val" id="agent-resolved-version">—</div>
+                      </div>
+                      <div class="source-metric">
+                        <div class="source-metric-label">当前解析 tokscale 版本</div>
+                        <div class="source-metric-val" id="agent-resolved-tokscale-version">—</div>
+                      </div>
+                      <div class="source-metric">
+                        <div class="source-metric-label">上次刷新时间</div>
+                        <div class="source-metric-val agent-resolved-time" id="agent-manifest-cached-at">—</div>
+                      </div>
+                    </div>
+                    <div class="panel-split">
+                      <div class="field">
+                        <label for="agent-public-base-url">公网访问地址（public_base_url）</label>
+                        <input id="agent-public-base-url" type="url" class="mono" placeholder="留空自动识别当前访问地址">
+                        <div class="help">用于生成安装命令和更新清单地址；反代或自定义域名场景建议显式填写。</div>
+                      </div>
+                      <div class="field">
+                        <label for="agent-github-repo">GitHub 仓库（github_repo）</label>
+                        <input id="agent-github-repo" class="mono" placeholder="FlintyLemming/ai-usage-agent">
+                        <div class="help">Agent 发行版来源仓库，默认 <code>FlintyLemming/ai-usage-agent</code>。</div>
+                      </div>
+                    </div>
+                    <div class="panel-split">
+                      <div class="field">
+                        <label for="agent-desired-version">目标 Agent 版本（desired_agent_version）</label>
+                        <input id="agent-desired-version" class="mono" placeholder="留空自动跟随最新 Release">
+                        <div class="help">留空自动跟随最新 GitHub Release；填写版本号可锁定分发版本。</div>
+                      </div>
+                      <div class="field">
+                        <label for="agent-desired-tokscale-version">目标 tokscale 版本（desired_tokscale_version）</label>
+                        <input id="agent-desired-tokscale-version" class="mono" placeholder="留空自动跟随最新 npm 版本">
+                        <div class="help">留空自动跟随最新 npm <code>tokscale</code> 版本；填写版本号可锁定分发版本。</div>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="check-label">
+                        <input id="agent-auto-update-enabled" type="checkbox" checked>
+                        <span>启用自动更新（auto_update_enabled）：开启后上报响应会下发目标版本与更新清单提示</span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="panel-foot">
+                    <span id="agent-settings-status" class="muted status"></span>
+                    <div class="actions">
+                      <button id="agent-refresh-manifest-btn" type="button">立即刷新上游版本</button>
+                      <button class="primary" id="agent-settings-save-btn" type="button">保存设置</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -1516,6 +1777,76 @@
   </div>
 </div>
 
+<div class="backdrop" id="install-device-backdrop" style="display:none;">
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="install-device-title">
+    <div class="modal-head modal-head-row">
+      <h2 id="install-device-title">安装新设备</h2>
+      <button type="button" class="modal-close-btn" id="install-device-close-x" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="enroll-warnings"></div>
+      <p class="section-desc" style="margin-bottom:16px;">
+        安装命令仅使用短期注册令牌（Enrollment Token）完成注册并自动获取配置，不会在命令行或终端历史中暴露长期 <code>push_auth_secret</code>。
+      </p>
+      <div class="panel-split">
+        <div class="field">
+          <label for="enroll-source-id">设备 ID（source_id，可选）</label>
+          <input id="enroll-source-id" class="mono" placeholder="留空默认使用设备主机名">
+        </div>
+        <div class="field">
+          <label for="enroll-source-label">显示名称（source_label，可选）</label>
+          <input id="enroll-source-label" placeholder="例如：办公室 MacBook">
+        </div>
+      </div>
+      <div class="panel-split">
+        <div class="field">
+          <label for="enroll-ttl-seconds">令牌有效期</label>
+          <select id="enroll-ttl-seconds">
+            <option value="600" selected>10 分钟</option>
+            <option value="3600">1 小时</option>
+            <option value="86400">24 小时</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="enroll-max-uses">最大使用次数</label>
+          <select id="enroll-max-uses">
+            <option value="1" selected>1 次（单台设备）</option>
+            <option value="5">5 次（小批量安装）</option>
+            <option value="20">20 次（批量安装）</option>
+          </select>
+        </div>
+      </div>
+      <div class="enroll-result" id="enroll-result" hidden>
+        <div class="enroll-meta" id="enroll-meta"></div>
+        <div class="cmd-stack">
+          <div class="cmd-block">
+            <div class="cmd-block-head">
+              <span class="cmd-block-title">macOS / Linux</span>
+              <button type="button" class="cmd-copy-btn" data-copy-cmd="unix">复制</button>
+            </div>
+            <pre class="cmd-pre" id="enroll-cmd-unix"></pre>
+          </div>
+          <div class="cmd-block">
+            <div class="cmd-block-head">
+              <span class="cmd-block-title">Windows (PowerShell)</span>
+              <button type="button" class="cmd-copy-btn" data-copy-cmd="windows">复制</button>
+            </div>
+            <pre class="cmd-pre" id="enroll-cmd-windows"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="error modal-error" id="enroll-error"></div>
+    <div class="modal-actions">
+      <span class="muted" style="font-size:12px;">令牌仅在有效期内可用，请勿公开发布。</span>
+      <div class="row">
+        <button type="button" id="install-device-cancel-btn">关闭</button>
+        <button type="button" class="primary" id="enroll-generate-btn">生成安装命令</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 let PROVIDER_TYPES = [];
 let INSTANCES = [];
@@ -1618,7 +1949,7 @@ async function boot() {
 
 async function loadAllSections() {
   await loadInstances();
-  await loadUsageSources();
+  await Promise.all([loadAgentSettings(), loadUsageSources()]);
   await loadAliases();
   await loadPrices();
   await loadPushAuth();
@@ -1945,8 +2276,66 @@ document.getElementById('modal-mode').addEventListener('change', renderCredentia
 // ── usage reporting machines ───────────────────────────────
 
 let USAGE_SOURCES = [];
+let USAGE_SOURCES_LOADED = false;
 let USAGE_STALE_HOURS = 24;
 let EXPANDED_USAGE_SOURCES = new Set();
+
+let AGENT_SETTINGS = null;
+let AGENT_SETTINGS_SAVED_JSON = '';
+let AGENT_SETTINGS_OPEN = false;
+
+let ENROLL_DATA = null;
+let ENROLL_COUNTDOWN_TIMER = null;
+
+function normalizeVersion(v) {
+  return String(v || '').trim().replace(/^v/i, '');
+}
+
+function formatVersion(v) {
+  const raw = String(v || '').trim();
+  if (!raw) return '';
+  if (/^[vV]\d/.test(raw) || !/^\d/.test(raw)) return raw;
+  return 'v' + raw;
+}
+
+function parseSemverParts(v) {
+  const norm = normalizeVersion(v);
+  const m = norm.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] || '',
+  };
+}
+
+function isVersionOutdated(current, target) {
+  const cur = normalizeVersion(current);
+  const tgt = normalizeVersion(target);
+  if (!cur || !tgt || cur === tgt) return false;
+  const c = parseSemverParts(cur);
+  const t = parseSemverParts(tgt);
+  if (c && t) {
+    if (c.major !== t.major) return c.major < t.major;
+    if (c.minor !== t.minor) return c.minor < t.minor;
+    if (c.patch !== t.patch) return c.patch < t.patch;
+    if (c.pre && !t.pre) return true;
+    if (!c.pre && t.pre) return false;
+    return c.pre !== t.pre;
+  }
+  return true;
+}
+
+function getResolvedAgentVersion() {
+  if (!AGENT_SETTINGS) return '';
+  return AGENT_SETTINGS.resolved_agent_version || AGENT_SETTINGS.desired_agent_version || '';
+}
+
+function getResolvedTokscaleVersion() {
+  if (!AGENT_SETTINGS) return '';
+  return AGENT_SETTINGS.resolved_tokscale_version || AGENT_SETTINGS.desired_tokscale_version || '';
+}
 
 function formatCompactTokens(n) {
   const num = Number(n || 0);
@@ -1995,6 +2384,10 @@ function updateUsageSourcesSummary(loadError) {
   const staleActive = USAGE_SOURCES.filter(s => s.is_stale && !s.stale_dismissed).length;
   const staleDismissed = USAGE_SOURCES.filter(s => s.is_stale && s.stale_dismissed).length;
   const authFailed = USAGE_SOURCES.filter(s => s.last_auth_at && !s.auth_valid).length;
+  const latestAgentVer = getResolvedAgentVersion();
+  const outdatedCount = latestAgentVer
+    ? USAGE_SOURCES.filter(s => s.agent_version && isVersionOutdated(s.agent_version, latestAgentVer)).length
+    : 0;
 
   if (summary) {
     if (!total) {
@@ -2003,6 +2396,7 @@ function updateUsageSourcesSummary(loadError) {
       const parts = [`${online} 台正常`];
       if (staleDismissed) parts.push(`${staleDismissed} 台已静默`);
       let html = esc(parts.join(' · '));
+      if (outdatedCount) html += ` <span class="summary-pill">${outdatedCount} 台可更新</span>`;
       if (staleActive) html += ` <span class="summary-pill warn">${staleActive} 台离线</span>`;
       if (authFailed) html += ` <span class="summary-pill error">${authFailed} 台未认证</span>`;
       summary.innerHTML = html;
@@ -2037,6 +2431,7 @@ async function loadUsageSources() {
     const data = await api('/api/admin/usage-sources');
     USAGE_STALE_HOURS = Number(data.stale_threshold_hours || 24);
     USAGE_SOURCES = Array.isArray(data.sources) ? data.sources : [];
+    USAGE_SOURCES_LOADED = true;
     const existingIds = new Set(USAGE_SOURCES.map(s => s.source_id));
     EXPANDED_USAGE_SOURCES.forEach(id => {
       if (!existingIds.has(id)) EXPANDED_USAGE_SOURCES.delete(id);
@@ -2045,6 +2440,7 @@ async function loadUsageSources() {
     updateUsageSourcesSummary(null);
   } catch (e) {
     USAGE_SOURCES = [];
+    USAGE_SOURCES_LOADED = false;
     document.getElementById('usage-sources-table').style.display = 'none';
     document.getElementById('usage-sources-empty').style.display = 'none';
     if (errEl) {
@@ -2067,6 +2463,21 @@ function renderUsageSourceDetailRow(s) {
   const dismissDetail = s.stale_dismissed_at
     ? `已静默（${formatDateTime(s.stale_dismissed_at)}）`
     : '未静默';
+  const latestAgentVer = getResolvedAgentVersion();
+  const latestTokscaleVer = getResolvedTokscaleVersion();
+  const agentOutdated = isVersionOutdated(s.agent_version, latestAgentVer);
+  const tokscaleOutdated = isVersionOutdated(s.tokscale_version, latestTokscaleVer);
+
+  const agentVerHtml = s.agent_version
+    ? `${esc(formatVersion(s.agent_version))}${agentOutdated ? ` <span class="version-pill warn">最新 ${esc(formatVersion(latestAgentVer))}</span>` : ''}`
+    : '<span class="muted">未上报</span>';
+  const tokscaleVerHtml = s.tokscale_version
+    ? `${esc(formatVersion(s.tokscale_version))}${tokscaleOutdated ? ` <span class="version-pill warn">最新 ${esc(formatVersion(latestTokscaleVer))}</span>` : ''}`
+    : '<span class="muted">未上报</span>';
+  const platformHtml = s.agent_platform
+    ? esc(s.agent_platform)
+    : '<span class="muted">未上报</span>';
+
   const modelsHtml = (s.top_models && s.top_models.length)
     ? s.top_models.map(m =>
         `<span class="source-model-chip"><span>${esc(m.label)}</span><span class="mono">${esc(formatCompactTokens(m.tokens))}</span></span>`
@@ -2074,7 +2485,7 @@ function renderUsageSourceDetailRow(s) {
     : '<span class="muted">暂无模型用量记录</span>';
 
   return `<tr class="source-detail-row" data-source-detail-row="${esc(s.source_id)}">
-    <td colspan="7">
+    <td colspan="8">
       <div class="source-detail-box">
         <div class="source-metrics">
           <div class="source-metric">
@@ -2106,6 +2517,18 @@ function renderUsageSourceDetailRow(s) {
           <div class="source-meta-item">
             <span class="source-meta-key">显示名称</span>
             <span class="source-meta-val">${esc(s.label || '未设置')}</span>
+          </div>
+          <div class="source-meta-item">
+            <span class="source-meta-key">Agent 版本</span>
+            <span class="source-meta-val mono">${agentVerHtml}</span>
+          </div>
+          <div class="source-meta-item">
+            <span class="source-meta-key">tokscale 版本</span>
+            <span class="source-meta-val mono">${tokscaleVerHtml}</span>
+          </div>
+          <div class="source-meta-item">
+            <span class="source-meta-key">运行平台</span>
+            <span class="source-meta-val mono">${platformHtml}</span>
           </div>
           <div class="source-meta-item">
             <span class="source-meta-key">最近上报 IP</span>
@@ -2150,11 +2573,37 @@ function renderUsageSources() {
   empty.style.display = 'none';
   table.style.display = 'table';
 
+  const latestAgentVer = getResolvedAgentVersion();
+  const latestTokscaleVer = getResolvedTokscaleVersion();
+
   body.innerHTML = USAGE_SOURCES.map(s => {
     const expanded = EXPANDED_USAGE_SOURCES.has(s.source_id);
     const displayName = s.label || s.source_id;
     const idSub = s.last_ip ? `${s.source_id} · ${s.last_ip}` : s.source_id;
     const rowClass = (s.is_stale && !s.stale_dismissed) ? 'row-warn' : '';
+
+    const agentOutdated = isVersionOutdated(s.agent_version, latestAgentVer);
+    const tokscaleOutdated = isVersionOutdated(s.tokscale_version, latestTokscaleVer);
+    let versionHtml;
+    if (!s.agent_version && !s.tokscale_version && !s.agent_platform) {
+      versionHtml = '<span class="muted" title="旧版 Agent 未上报版本或平台信息">未上报</span>';
+    } else {
+      const topHtml = s.agent_version
+        ? `<div class="version-cell-top"><span class="mono ${agentOutdated ? 'version-outdated' : ''}">${esc(formatVersion(s.agent_version))}</span>${agentOutdated ? `<span class="version-pill warn" title="最新版本：${esc(formatVersion(latestAgentVer))}">可更新</span>` : ''}</div>`
+        : '<div class="muted">Agent 未知</div>';
+      const subParts = [];
+      if (s.tokscale_version) {
+        const tsText = `tokscale ${formatVersion(s.tokscale_version)}`;
+        subParts.push(tokscaleOutdated
+          ? `<span class="version-outdated" title="最新 tokscale：${esc(formatVersion(latestTokscaleVer))}">${esc(tsText)}</span>`
+          : esc(tsText));
+      }
+      if (s.agent_platform) {
+        subParts.push(esc(s.agent_platform));
+      }
+      const subHtml = subParts.length ? `<div class="inst-id">${subParts.join(' · ')}</div>` : '';
+      versionHtml = topHtml + subHtml;
+    }
 
     let statusHtml;
     if (!s.is_stale) {
@@ -2191,6 +2640,7 @@ function renderUsageSources() {
         <div class="inst-label">${esc(displayName)}</div>
         <div class="inst-id">${esc(idSub)}</div>
       </td>
+      <td>${versionHtml}</td>
       <td>${statusHtml}</td>
       <td>${authHtml}</td>
       <td>
@@ -2260,6 +2710,350 @@ async function restoreUsageSourceStale(sourceId, btn) {
       errEl.style.display = 'block';
     }
   }
+}
+
+// ── agent release settings & device enrollment ─────────────
+
+function setAgentSettingsOpen(open) {
+  AGENT_SETTINGS_OPEN = !!open;
+  const sub = document.getElementById('agent-release-settings');
+  const toggle = document.getElementById('agent-settings-toggle-btn');
+  const content = document.getElementById('agent-settings-content');
+  if (sub) sub.classList.toggle('is-open', AGENT_SETTINGS_OPEN);
+  if (toggle) toggle.setAttribute('aria-expanded', AGENT_SETTINGS_OPEN ? 'true' : 'false');
+  if (content) content.hidden = !AGENT_SETTINGS_OPEN;
+}
+
+function collectAgentSettings() {
+  return {
+    public_base_url: document.getElementById('agent-public-base-url').value.trim(),
+    github_repo: document.getElementById('agent-github-repo').value.trim(),
+    desired_agent_version: document.getElementById('agent-desired-version').value.trim(),
+    desired_tokscale_version: document.getElementById('agent-desired-tokscale-version').value.trim(),
+    auto_update_enabled: document.getElementById('agent-auto-update-enabled').checked,
+  };
+}
+
+function updateAgentSettingsDirty() {
+  const dirty = document.getElementById('dirty-agent-settings');
+  if (!dirty) return;
+  if (!AGENT_SETTINGS_SAVED_JSON) {
+    dirty.hidden = true;
+    return;
+  }
+  dirty.hidden = JSON.stringify(collectAgentSettings()) === AGENT_SETTINGS_SAVED_JSON;
+}
+
+function renderAgentSettings(data) {
+  AGENT_SETTINGS = data || null;
+  if (!AGENT_SETTINGS) return;
+
+  const editable = {
+    public_base_url: AGENT_SETTINGS.public_base_url || '',
+    github_repo: AGENT_SETTINGS.github_repo || '',
+    desired_agent_version: AGENT_SETTINGS.desired_agent_version || '',
+    desired_tokscale_version: AGENT_SETTINGS.desired_tokscale_version || '',
+    auto_update_enabled: !!AGENT_SETTINGS.auto_update_enabled,
+  };
+  document.getElementById('agent-public-base-url').value = editable.public_base_url;
+  document.getElementById('agent-github-repo').value = editable.github_repo;
+  document.getElementById('agent-desired-version').value = editable.desired_agent_version;
+  document.getElementById('agent-desired-tokscale-version').value = editable.desired_tokscale_version;
+  document.getElementById('agent-auto-update-enabled').checked = editable.auto_update_enabled;
+  AGENT_SETTINGS_SAVED_JSON = JSON.stringify(editable);
+  updateAgentSettingsDirty();
+
+  const agentVer = AGENT_SETTINGS.resolved_agent_version
+    ? formatVersion(AGENT_SETTINGS.resolved_agent_version)
+    : '未解析';
+  const tokscaleVer = AGENT_SETTINGS.resolved_tokscale_version
+    ? formatVersion(AGENT_SETTINGS.resolved_tokscale_version)
+    : '未解析';
+  const cachedText = AGENT_SETTINGS.manifest_cached_at
+    ? `${formatRelativeTime(AGENT_SETTINGS.manifest_cached_at)}（${formatDateTime(AGENT_SETTINGS.manifest_cached_at)}）`
+    : '尚未刷新';
+
+  document.getElementById('agent-resolved-version').textContent = agentVer;
+  document.getElementById('agent-resolved-tokscale-version').textContent = tokscaleVer;
+  document.getElementById('agent-manifest-cached-at').textContent = cachedText;
+
+  const errBox = document.getElementById('agent-manifest-error');
+  if (AGENT_SETTINGS.manifest_error) {
+    errBox.textContent = `上游版本获取失败：${AGENT_SETTINGS.manifest_error}`;
+    errBox.hidden = false;
+  } else {
+    errBox.textContent = '';
+    errBox.hidden = true;
+  }
+
+  const summary = document.getElementById('summary-agent-settings');
+  if (summary) {
+    const parts = [
+      `Agent ${agentVer}`,
+      `tokscale ${tokscaleVer}`,
+      AGENT_SETTINGS.auto_update_enabled ? '自动更新已开启' : '自动更新已关闭',
+    ];
+    let html = esc(parts.join(' · '));
+    if (AGENT_SETTINGS.manifest_error) {
+      html += ' <span class="summary-pill warn">上游刷新异常</span>';
+    }
+    summary.innerHTML = html;
+  }
+
+  if (USAGE_SOURCES_LOADED) {
+    renderUsageSources();
+    updateUsageSourcesSummary(null);
+  }
+  const modal = document.getElementById('install-device-backdrop');
+  if (modal && modal.style.display === 'flex') {
+    renderEnrollWarnings();
+  }
+}
+
+async function loadAgentSettings() {
+  const summary = document.getElementById('summary-agent-settings');
+  try {
+    const data = await api('/api/admin/agent/settings');
+    renderAgentSettings(data);
+  } catch (e) {
+    if (summary) {
+      summary.innerHTML = '<span class="summary-pill error">加载失败</span>';
+    }
+    const errBox = document.getElementById('agent-manifest-error');
+    if (errBox) {
+      errBox.textContent = `加载发布与更新设置失败：${e.message}`;
+      errBox.hidden = false;
+    }
+  }
+}
+
+async function saveAgentSettings() {
+  const status = document.getElementById('agent-settings-status');
+  const saveBtn = document.getElementById('agent-settings-save-btn');
+  const refreshBtn = document.getElementById('agent-refresh-manifest-btn');
+  status.className = 'muted status';
+  status.textContent = '保存中…';
+  saveBtn.disabled = true;
+  refreshBtn.disabled = true;
+  try {
+    const data = await api('/api/admin/agent/settings', {
+      method: 'PUT',
+      body: collectAgentSettings(),
+    });
+    renderAgentSettings(data);
+    status.className = 'ok status';
+    status.textContent = '已保存';
+  } catch (e) {
+    status.className = 'error status';
+    status.textContent = e.message;
+  } finally {
+    saveBtn.disabled = false;
+    refreshBtn.disabled = false;
+  }
+}
+
+async function refreshAgentManifest() {
+  const status = document.getElementById('agent-settings-status');
+  const saveBtn = document.getElementById('agent-settings-save-btn');
+  const refreshBtn = document.getElementById('agent-refresh-manifest-btn');
+  status.className = 'muted status';
+  status.textContent = '正在刷新上游版本…';
+  saveBtn.disabled = true;
+  refreshBtn.disabled = true;
+  try {
+    const data = await api('/api/admin/agent/refresh-manifest', { method: 'POST' });
+    renderAgentSettings(data);
+    if (data && data.manifest_error) {
+      status.className = 'error status';
+      status.textContent = '刷新完成，但存在上游异常';
+    } else {
+      status.className = 'ok status';
+      status.textContent = '已刷新上游版本';
+    }
+  } catch (e) {
+    status.className = 'error status';
+    status.textContent = `刷新失败：${e.message}`;
+  } finally {
+    saveBtn.disabled = false;
+    refreshBtn.disabled = false;
+  }
+}
+
+function isLocalhostHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' || h.endsWith('.localhost');
+}
+
+function renderEnrollWarnings() {
+  const box = document.getElementById('enroll-warnings');
+  if (!box) return;
+  const parts = [];
+  if (AGENT_SETTINGS && AGENT_SETTINGS.push_auth_configured === false) {
+    parts.push(`<div class="inline-alert warn">
+      <span>尚未配置推送认证密钥（<code>push_auth_secret</code>）。建议先配置后再安装设备，避免无鉴权上报。</span>
+      <button type="button" class="link" id="enroll-goto-push-auth">前往配置</button>
+    </div>`);
+  }
+  if (location.protocol !== 'https:' && !isLocalhostHost(location.hostname)) {
+    parts.push(`<div class="inline-alert warn">
+      <span>当前通过非 HTTPS（<code>${esc(location.protocol)}</code>）访问管理页，安装脚本和注册令牌在公网传输存在风险；建议启用 HTTPS 并在「发布与更新设置」中配置 HTTPS 公网地址。</span>
+    </div>`);
+  }
+  box.innerHTML = parts.join('');
+  const gotoBtn = document.getElementById('enroll-goto-push-auth');
+  if (gotoBtn) {
+    gotoBtn.addEventListener('click', () => {
+      closeInstallDeviceModal();
+      setSectionOpen('push-auth-panel', true);
+      const target = document.getElementById('push-auth-panel');
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+}
+
+function stopEnrollCountdown() {
+  if (ENROLL_COUNTDOWN_TIMER) {
+    clearInterval(ENROLL_COUNTDOWN_TIMER);
+    ENROLL_COUNTDOWN_TIMER = null;
+  }
+}
+
+function formatRemainingDuration(ms) {
+  if (ms <= 0) return '已过期';
+  const totalSec = Math.ceil(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) return `剩余 ${hours} 小时 ${mins} 分`;
+  if (mins > 0) return `剩余 ${mins} 分 ${secs} 秒`;
+  return `剩余 ${secs} 秒`;
+}
+
+function updateEnrollCountdown() {
+  const metaEl = document.getElementById('enroll-meta');
+  if (!metaEl || !ENROLL_DATA) return;
+  const expDate = ENROLL_DATA.expires_at ? new Date(ENROLL_DATA.expires_at) : null;
+  const remainingMs = expDate && !isNaN(expDate.getTime()) ? (expDate.getTime() - Date.now()) : null;
+  const expired = remainingMs !== null && remainingMs <= 0;
+
+  let expiryHtml = '';
+  if (remainingMs !== null) {
+    expiryHtml = expired
+      ? '<span class="summary-pill error">令牌已过期，请重新生成</span>'
+      : `<span class="summary-pill">${esc(formatRemainingDuration(remainingMs))}</span>`;
+  }
+  const usesText = `最多可用 ${Number(ENROLL_DATA.max_uses || 1)} 次`;
+  const targetParts = [];
+  if (ENROLL_DATA.source_id) targetParts.push(`ID: ${ENROLL_DATA.source_id}`);
+  if (ENROLL_DATA.source_label) targetParts.push(`名称: ${ENROLL_DATA.source_label}`);
+  const rightParts = [usesText];
+  if (ENROLL_DATA.expires_at) rightParts.push(`过期时间 ${formatDateTime(ENROLL_DATA.expires_at)}`);
+  if (targetParts.length) rightParts.push(targetParts.join(' · '));
+
+  metaEl.innerHTML = `<div class="enroll-meta-badges">${expiryHtml}</div><span>${esc(rightParts.join(' · '))}</span>`;
+  if (expired) stopEnrollCountdown();
+}
+
+function openInstallDeviceModal() {
+  stopEnrollCountdown();
+  ENROLL_DATA = null;
+  document.getElementById('enroll-source-id').value = '';
+  document.getElementById('enroll-source-label').value = '';
+  document.getElementById('enroll-ttl-seconds').value = '600';
+  document.getElementById('enroll-max-uses').value = '1';
+  document.getElementById('enroll-error').textContent = '';
+  document.getElementById('enroll-result').hidden = true;
+  document.getElementById('enroll-cmd-unix').textContent = '';
+  document.getElementById('enroll-cmd-windows').textContent = '';
+  document.getElementById('enroll-generate-btn').textContent = '生成安装命令';
+  renderEnrollWarnings();
+  document.getElementById('install-device-backdrop').style.display = 'flex';
+  if (!AGENT_SETTINGS) {
+    loadAgentSettings();
+  }
+}
+
+function closeInstallDeviceModal() {
+  stopEnrollCountdown();
+  document.getElementById('install-device-backdrop').style.display = 'none';
+}
+
+async function generateEnrollToken() {
+  const errEl = document.getElementById('enroll-error');
+  const genBtn = document.getElementById('enroll-generate-btn');
+  errEl.textContent = '';
+  genBtn.disabled = true;
+  genBtn.textContent = '生成中…';
+
+  const body = {
+    ttl_seconds: Number(document.getElementById('enroll-ttl-seconds').value || 600),
+    max_uses: Number(document.getElementById('enroll-max-uses').value || 1),
+  };
+  const sourceId = document.getElementById('enroll-source-id').value.trim();
+  const sourceLabel = document.getElementById('enroll-source-label').value.trim();
+  if (sourceId) body.source_id = sourceId;
+  if (sourceLabel) body.source_label = sourceLabel;
+
+  try {
+    const data = await api('/api/admin/agent/enroll-token', {
+      method: 'POST',
+      body: body,
+    });
+    ENROLL_DATA = data;
+    const cmds = (data && data.commands) || {};
+    document.getElementById('enroll-cmd-unix').textContent = cmds.unix || '';
+    document.getElementById('enroll-cmd-windows').textContent = cmds.windows || '';
+    document.getElementById('enroll-result').hidden = false;
+    stopEnrollCountdown();
+    updateEnrollCountdown();
+    ENROLL_COUNTDOWN_TIMER = setInterval(updateEnrollCountdown, 1000);
+    genBtn.textContent = '重新生成命令';
+  } catch (e) {
+    errEl.textContent = e.message;
+    genBtn.textContent = ENROLL_DATA ? '重新生成命令' : '生成安装命令';
+  } finally {
+    genBtn.disabled = false;
+  }
+}
+
+async function copyCommandText(text, btn) {
+  if (!text) return;
+  let ok = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch (e) {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {
+      ok = false;
+    }
+  }
+  if (!btn) return;
+  const orig = btn.dataset.origLabel || btn.textContent;
+  btn.dataset.origLabel = orig;
+  btn.textContent = ok ? '已复制' : '复制失败';
+  btn.classList.toggle('copied', ok);
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => {
+    btn.textContent = orig;
+    btn.classList.remove('copied');
+  }, 1800);
 }
 
 // ── model aliases ──────────────────────────────────────────
@@ -2831,6 +3625,7 @@ async function savePushAuth() {
   }
   // loadPushAuth() clears the status line, so set the message after it.
   await loadPushAuth();
+  await loadAgentSettings();
   status.className = 'ok';
   status.textContent = '已保存，请同步更新所有 Agent 的 token';
 }
@@ -2946,7 +3741,39 @@ async function doImport() {
   await loadAllSections();
 }
 
-document.getElementById('usage-sources-refresh-btn').addEventListener('click', loadUsageSources);
+document.getElementById('usage-sources-refresh-btn').addEventListener('click', () => {
+  loadUsageSources();
+  loadAgentSettings();
+});
+document.getElementById('agent-install-btn').addEventListener('click', openInstallDeviceModal);
+document.getElementById('install-device-close-x').addEventListener('click', closeInstallDeviceModal);
+document.getElementById('install-device-cancel-btn').addEventListener('click', closeInstallDeviceModal);
+document.getElementById('install-device-backdrop').addEventListener('click', e => {
+  if (e.target === e.currentTarget) closeInstallDeviceModal();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const installModal = document.getElementById('install-device-backdrop');
+    if (installModal && installModal.style.display === 'flex') closeInstallDeviceModal();
+  }
+});
+document.getElementById('enroll-generate-btn').addEventListener('click', generateEnrollToken);
+document.querySelectorAll('[data-copy-cmd]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const targetId = btn.dataset.copyCmd === 'windows' ? 'enroll-cmd-windows' : 'enroll-cmd-unix';
+    const pre = document.getElementById(targetId);
+    copyCommandText(pre ? pre.textContent : '', btn);
+  });
+});
+document.getElementById('agent-settings-toggle-btn').addEventListener('click', () => {
+  setAgentSettingsOpen(!AGENT_SETTINGS_OPEN);
+});
+['agent-public-base-url', 'agent-github-repo', 'agent-desired-version', 'agent-desired-tokscale-version'].forEach(id => {
+  document.getElementById(id).addEventListener('input', updateAgentSettingsDirty);
+});
+document.getElementById('agent-auto-update-enabled').addEventListener('change', updateAgentSettingsDirty);
+document.getElementById('agent-settings-save-btn').addEventListener('click', saveAgentSettings);
+document.getElementById('agent-refresh-manifest-btn').addEventListener('click', refreshAgentManifest);
 document.getElementById('alias-add-btn').addEventListener('click', () => {
   ALIASES = collectAliases();
   ALIASES[''] = [];

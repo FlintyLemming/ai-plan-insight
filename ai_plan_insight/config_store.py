@@ -10,11 +10,14 @@ batches several calls into one request transaction.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
+import secrets
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import provider_types, provider_v2_store
@@ -67,6 +70,18 @@ CREATE TABLE IF NOT EXISTS admin_session (
 )
 """
 
+_CREATE_AGENT_ENROLL_TOKEN = """
+CREATE TABLE IF NOT EXISTS agent_enroll_token (
+    token_hash   TEXT PRIMARY KEY,
+    source_id    TEXT,
+    source_label TEXT,
+    expires_at   TEXT NOT NULL,
+    max_uses     INTEGER NOT NULL DEFAULT 1,
+    used_count   INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL
+)
+"""
+
 
 def init_config_schema(conn: sqlite3.Connection) -> None:
     """Create the config tables idempotently and seed config_version.
@@ -81,6 +96,7 @@ def init_config_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_model_alias_label ON model_alias(label)")
     conn.execute(_CREATE_MODEL_PRICE)
     conn.execute(_CREATE_ADMIN_SESSION)
+    conn.execute(_CREATE_AGENT_ENROLL_TOKEN)
     provider_v2_store.init_v2_schema(conn)
     conn.execute(
         "INSERT INTO app_setting (key, value) VALUES ('config_version', '0') "
@@ -539,6 +555,233 @@ def set_push_card_ttl(conn: sqlite3.Connection, hours: float) -> None:
     _set_setting(conn, PUSH_CARD_TTL_KEY, str(value))
     _bump_version(conn)
     conn.commit()
+
+
+# ── agent distribution settings & enrollment tokens ───────────
+
+AGENT_PUBLIC_BASE_URL_KEY = "agent_public_base_url"
+AGENT_GITHUB_REPO_KEY = "agent_github_repo"
+AGENT_DESIRED_VERSION_KEY = "agent_desired_version"
+TOKSCALE_DESIRED_VERSION_KEY = "tokscale_desired_version"
+AGENT_AUTO_UPDATE_ENABLED_KEY = "agent_auto_update_enabled"
+
+AGENT_DEFAULT_GITHUB_REPO = "FlintyLemming/ai-usage-agent"
+
+_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+_SAFE_URL_RE = re.compile(r"^https?://[^\s'\"`\\<>|;&$(){}\[\]]+$")
+_SOURCE_ID_SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _normalize_version(raw: str | None, field_name: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    if val.startswith(("v", "V")) and len(val) > 1 and val[1].isdigit():
+        val = val[1:]
+    if ".." in val or not _VERSION_RE.fullmatch(val):
+        raise ValueError(f"{field_name} 格式无效")
+    return val
+
+
+def validate_agent_settings(
+    *,
+    public_base_url: str = "",
+    github_repo: str = AGENT_DEFAULT_GITHUB_REPO,
+    desired_agent_version: str = "",
+    desired_tokscale_version: str = "",
+    auto_update_enabled: bool = True,
+) -> dict[str, object]:
+    url = (public_base_url or "").strip().rstrip("/")
+    if url:
+        if not _SAFE_URL_RE.fullmatch(url):
+            raise ValueError("public_base_url 必须是以 http:// 或 https:// 开头的有效地址")
+    repo = (github_repo or "").strip() or AGENT_DEFAULT_GITHUB_REPO
+    if not _GITHUB_REPO_RE.fullmatch(repo):
+        raise ValueError("github_repo 需为 owner/repo 格式")
+    agent_ver = _normalize_version(desired_agent_version, "desired_agent_version")
+    tokscale_ver = _normalize_version(desired_tokscale_version, "desired_tokscale_version")
+    if not isinstance(auto_update_enabled, bool):
+        raise ValueError("auto_update_enabled 必须是布尔值")
+    return {
+        "public_base_url": url,
+        "github_repo": repo,
+        "desired_agent_version": agent_ver,
+        "desired_tokscale_version": tokscale_ver,
+        "auto_update_enabled": auto_update_enabled,
+    }
+
+
+def get_agent_settings(conn: sqlite3.Connection) -> dict[str, object]:
+    public_base_url = (get_setting(conn, AGENT_PUBLIC_BASE_URL_KEY, "") or "").strip().rstrip("/")
+    github_repo = (
+        get_setting(conn, AGENT_GITHUB_REPO_KEY, AGENT_DEFAULT_GITHUB_REPO) or ""
+    ).strip() or AGENT_DEFAULT_GITHUB_REPO
+    desired_agent_version = (get_setting(conn, AGENT_DESIRED_VERSION_KEY, "") or "").strip()
+    desired_tokscale_version = (get_setting(conn, TOKSCALE_DESIRED_VERSION_KEY, "") or "").strip()
+    raw_auto = (get_setting(conn, AGENT_AUTO_UPDATE_ENABLED_KEY, "true") or "true").strip().lower()
+    auto_update_enabled = raw_auto not in ("0", "false", "no", "off")
+    return {
+        "public_base_url": public_base_url,
+        "github_repo": github_repo,
+        "desired_agent_version": desired_agent_version,
+        "desired_tokscale_version": desired_tokscale_version,
+        "auto_update_enabled": auto_update_enabled,
+    }
+
+
+def set_agent_settings(
+    conn: sqlite3.Connection,
+    *,
+    public_base_url: str = "",
+    github_repo: str = AGENT_DEFAULT_GITHUB_REPO,
+    desired_agent_version: str = "",
+    desired_tokscale_version: str = "",
+    auto_update_enabled: bool = True,
+) -> dict[str, object]:
+    validated = validate_agent_settings(
+        public_base_url=public_base_url,
+        github_repo=github_repo,
+        desired_agent_version=desired_agent_version,
+        desired_tokscale_version=desired_tokscale_version,
+        auto_update_enabled=auto_update_enabled,
+    )
+    _set_setting(conn, AGENT_PUBLIC_BASE_URL_KEY, str(validated["public_base_url"]))
+    _set_setting(conn, AGENT_GITHUB_REPO_KEY, str(validated["github_repo"]))
+    _set_setting(conn, AGENT_DESIRED_VERSION_KEY, str(validated["desired_agent_version"]))
+    _set_setting(conn, TOKSCALE_DESIRED_VERSION_KEY, str(validated["desired_tokscale_version"]))
+    _set_setting(
+        conn,
+        AGENT_AUTO_UPDATE_ENABLED_KEY,
+        "true" if validated["auto_update_enabled"] else "false",
+    )
+    conn.commit()
+    return validated
+
+
+def _enroll_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def sanitize_source_id(raw: str | None) -> str:
+    text = (raw or "").strip().lower()
+    if not text:
+        return "unknown-host"
+    cleaned = _SOURCE_ID_SANITIZE_RE.sub("-", text).strip("-.")
+    return (cleaned[:64] or "unknown-host")
+
+
+def create_enroll_token(
+    conn: sqlite3.Connection,
+    *,
+    source_id: str | None = None,
+    source_label: str | None = None,
+    ttl_seconds: int = 600,
+    max_uses: int = 1,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not (60 <= ttl_seconds <= 86400):
+        raise ValueError("ttl_seconds 必须在 60 到 86400 秒之间")
+    if not isinstance(max_uses, int) or isinstance(max_uses, bool) or not (1 <= max_uses <= 100):
+        raise ValueError("max_uses 必须在 1 到 100 之间")
+
+    clean_source_id = (source_id or "").strip()[:64] or None
+    if clean_source_id is not None and _SOURCE_ID_SANITIZE_RE.search(clean_source_id):
+        raise ValueError("source_id 仅允许字母、数字、点、下划线和连字符")
+    clean_source_label = (source_label or "").strip()[:128] or None
+
+    ref = now or datetime.now(timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    else:
+        ref = ref.astimezone(timezone.utc)
+    created_at = ref.isoformat()
+    expires_at = (ref + timedelta(seconds=ttl_seconds)).isoformat()
+
+    token = secrets.token_urlsafe(32)
+    digest = _enroll_token_hash(token)
+
+    conn.execute("DELETE FROM agent_enroll_token WHERE expires_at <= ?", (created_at,))
+    conn.execute(
+        "INSERT INTO agent_enroll_token "
+        "(token_hash, source_id, source_label, expires_at, max_uses, used_count, created_at) "
+        "VALUES (?, ?, ?, ?, ?, 0, ?)",
+        (digest, clean_source_id, clean_source_label, expires_at, max_uses, created_at),
+    )
+    conn.commit()
+    return {
+        "token": token,
+        "expires_at": expires_at,
+        "max_uses": max_uses,
+        "source_id": clean_source_id,
+        "source_label": clean_source_label,
+    }
+
+
+def consume_enroll_token(
+    conn: sqlite3.Connection,
+    token: str,
+    now: datetime | None = None,
+) -> tuple[str, dict[str, str | None] | None]:
+    """Atomically validate and consume one use of an enrollment token.
+
+    Returns (status, payload) where status is one of:
+    - "ok": token valid and `used_count` incremented
+    - "invalid": unknown/empty token
+    - "expired": token has expired
+    - "exhausted": token reached `max_uses`
+    """
+    raw = (token or "").strip()
+    if not raw:
+        return "invalid", None
+
+    ref = now or datetime.now(timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    else:
+        ref = ref.astimezone(timezone.utc)
+
+    digest = _enroll_token_hash(raw)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT source_id, source_label, expires_at, max_uses, used_count "
+            "FROM agent_enroll_token WHERE token_hash = ?",
+            (digest,),
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return "invalid", None
+        source_id, source_label, expires_at_str, max_uses, used_count = row
+        try:
+            expires_at = datetime.fromisoformat(expires_at_str)
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            else:
+                expires_at = expires_at.astimezone(timezone.utc)
+        except ValueError:
+            conn.execute("DELETE FROM agent_enroll_token WHERE token_hash = ?", (digest,))
+            conn.commit()
+            return "invalid", None
+        if expires_at <= ref:
+            conn.rollback()
+            return "expired", None
+        if used_count >= max_uses:
+            conn.rollback()
+            return "exhausted", None
+        cur = conn.execute(
+            "UPDATE agent_enroll_token SET used_count = used_count + 1 "
+            "WHERE token_hash = ? AND used_count < max_uses",
+            (digest,),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return "exhausted", None
+        conn.commit()
+        return "ok", {"source_id": source_id, "source_label": source_label}
+    except Exception:
+        conn.rollback()
+        raise
 
 
 # ── load ──────────────────────────────────────────────────────
