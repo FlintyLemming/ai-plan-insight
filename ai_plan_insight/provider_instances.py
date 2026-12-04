@@ -26,7 +26,7 @@ from .provider_registry import (
     get_push_request_model,
     get_type_display_name,
 )
-from . import provider_v2_store
+from . import provider_v2_store, quota_history
 
 logger = logging.getLogger(__name__)
 
@@ -402,7 +402,8 @@ class V2RuntimeManager:
         keep_ids = {
             iid for iid, cfg in new_config.providers.items()
             if iid not in old_providers
-            or (old_providers[iid].type, old_providers[iid].mode) == (cfg.type, cfg.mode)
+            or old_providers[iid].model_dump(exclude={"label", "order"})
+            == cfg.model_dump(exclude={"label", "order"})
         }
         for state in (
             self._fetch_results,
@@ -473,46 +474,45 @@ class V2RuntimeManager:
         order = cfg.order if cfg else 999
         return (order, provider_title, instance_id)
 
-    def get_usage(self) -> list[UsageResponse]:
-        """Return combined fetch + valid push results, sorted by (order, title, id)."""
-        now = datetime.now().astimezone()
+    def _usage_items(self, now: datetime) -> list[tuple[str, UsageResponse]]:
         cutoff = now - timedelta(hours=self._config.push_card_ttl_hours)
-
-        valid_pushed = [
-            r for iid, r in self._pushed_results.items()
+        combined = list(self._fetch_results.items()) + [
+            (iid, card) for iid, card in self._pushed_results.items()
             if self._pushed_at.get(iid) and self._pushed_at[iid] >= cutoff
         ]
-
-        combined = list(self._fetch_results.values()) + valid_pushed
-
-        # Build a map from provider title back to instance_id for sorting
-        title_to_iid: dict[str, str] = {}
-        for iid, cfg in self._config.providers.items():
-            title = make_card_title(cfg.type, cfg.label)
-            title_to_iid[title] = iid
-
-        combined.sort(
-            key=lambda r: self._sort_key(
-                title_to_iid.get(r.provider, ""), r.provider,
-            )
-        )
+        combined.sort(key=lambda item: self._sort_key(item[0], item[1].provider))
         return combined
 
+    def get_usage(self) -> list[UsageResponse]:
+        return [card for _, card in self._usage_items(datetime.now().astimezone())]
+
     def get_usage_v2(self) -> list[dict]:
-        """Return v2 response dicts with instance_id, type, instance_label."""
-        cards = self.get_usage()
+        now = datetime.now().astimezone()
         result = []
-        for card in cards:
+        for iid, card in self._usage_items(now):
+            cfg = self._config.providers[iid]
             d = card.model_dump()
-            # Find the matching instance
-            for iid, cfg in self._config.providers.items():
-                title = make_card_title(cfg.type, cfg.label)
-                if card.provider == title:
-                    d["instance_id"] = iid
-                    d["type"] = cfg.type
-                    d["instance_label"] = cfg.label
-                    d["type_display_name"] = get_type_display_name(cfg.type)
-                    break
+            for limit in d["limits"]:
+                limit["daily_usage"] = None
+            d["instance_id"] = iid
+            d["type"] = cfg.type
+            d["instance_label"] = cfg.label
+            d["type_display_name"] = get_type_display_name(cfg.type)
+            if any(quota_history.supports_daily_usage(cfg.type, limit) for limit in card.limits):
+                try:
+                    with closing(self._conn()) as conn:
+                        daily = quota_history.daily_usage(
+                            conn, iid, cfg.type, cfg.mode, card.limits, now,
+                        )
+                except sqlite3.Error as exc:
+                    logger.warning("quota history read failed for %s: %s", iid, exc)
+                    daily = {}
+                for limit, serialized in zip(card.limits, d["limits"]):
+                    if quota_history.supports_daily_usage(cfg.type, limit):
+                        summary = daily.get(
+                            quota_history.window_key(limit), quota_history.unavailable(now),
+                        )
+                        serialized["daily_usage"] = summary.model_dump()
             result.append(d)
         return result
 

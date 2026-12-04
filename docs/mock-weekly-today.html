@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日周用量 · 设计预览 | AI Plan Insight</title>
+<style>
+:root { color-scheme:light; --bg:#f7f7f4; --panel:#fff; --subtle:#fafaf7; --track:#efeee8; --line:#e6e5e0; --text:#26251e; --muted:#5a5852; --soft:#807d72; --accent:#2a78a6; --accent-bg:#2a78a606; --green:#1f8a65; --yellow:#b7791f; --red:#cf2d56; --shadow:none; --brand:#f54e00; }
+:root[data-theme="dark"] { color-scheme:dark; --bg:#131210; --panel:#1c1b18; --subtle:#181714; --track:#2c2b26; --line:#3d3b35; --text:#efede6; --muted:#b6b3a9; --soft:#a09c92; --accent:#75b4d4; --accent-bg:#75b4d406; --green:#3fb68b; --yellow:#d9a441; --red:#ec5f82; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); font-size:14px; line-height:1.6; }
+button, select { font:inherit; }
+button { cursor:pointer; }
+button, select, summary { -webkit-tap-highlight-color:transparent; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
+button { color:var(--text); }
+.topbar { border-bottom:1px solid var(--line); }
+.topbar-inner { max-width:1280px; padding:19px 32px; margin:auto; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.brand { font-size:15px; font-weight:700; letter-spacing:-.4px; display:flex; align-items:center; gap:10px; }
+.brand svg { color:var(--brand); }
+.top-actions { display:flex; align-items:center; gap:16px; }
+.prototype { font-size:11px; border:1px solid var(--line); color:var(--muted); padding:3px 9px; border-radius:5px; letter-spacing:1px; }
+.theme-button { border:1px solid var(--line); background:var(--panel); border-radius:8px; padding:6px 11px; font-size:12px; }
+main { max-width:1280px; margin:auto; padding:38px 32px 48px; }
+.eyebrow { font-size:11px; text-transform:uppercase; letter-spacing:2.3px; color:var(--accent); font-weight:600; margin-bottom:9px; }
+h1 { font-size:30px; letter-spacing:-1px; margin:0 0 9px; font-weight:650; }
+.intro { max-width:800px; color:var(--muted); margin:0; line-height:1.9; }
+.intro strong { color:var(--text); font-weight:500; }
+.options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:27px 0 26px; }
+.option { position:relative; text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:19px 20px 18px; transition:border-color .15s, background .15s; }
+.option:hover { border-color:var(--muted); }
+.option[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-bg); box-shadow:inset 0 0 0 1px var(--accent); }
+.option-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.option-name { font-size:15px; font-weight:650; }
+.option-letter { display:inline-grid; place-items:center; height:23px; width:23px; border-radius:5px; margin-right:8px; font-size:12px; color:var(--muted); background:var(--track); }
+.option[aria-pressed="true"] .option-letter { background:var(--accent); color:var(--bg); }
+.recommend { font-size:10px; color:var(--accent); border:1px solid var(--accent); padding:0 6px; border-radius:4px; }
+.option p { margin:6px 0 0; color:var(--muted); font-size:12px; }
+.option-preview { margin:21px 0 0; height:43px; }
+.mini-label { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); margin-bottom:8px; }
+.mini-today { color:var(--text); }
+.mini-track { height:7px; position:relative; border-radius:5px; background:var(--track); }
+.mini-fill { height:100%; width:62%; background:var(--green); border-radius:5px; position:relative; }
+.mini-segment { position:absolute; inset:0 0 0 auto; width:25.806%; border-left:2px solid var(--panel); border-radius:0 5px 5px 0; background:repeating-linear-gradient(120deg,transparent 0 3px,#ffffff66 3px 5px); }
+.mini-under { height:3px; background:var(--accent); width:16%; border-radius:2px; margin-top:6px; }
+.mini-bracket { position:absolute; top:12px; left:46%; width:16%; height:5px; border:1px solid var(--accent); border-top:0; border-radius:0 0 2px 2px; }
+.workspace { border-top:1px solid var(--line); padding-top:24px; }
+.toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+.preview-title { display:flex; align-items:center; gap:10px; }
+h2 { font-size:16px; font-weight:600; margin:0; }
+.live-label { display:inline-flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); border-left:1px solid var(--line); padding-left:10px; }
+.live-label::before { content:""; width:5px; height:5px; border-radius:50%; background:var(--accent); }
+.controls { display:flex; align-items:center; gap:10px; }
+.controls label { color:var(--muted); font-size:12px; }
+select { color:var(--text); border:1px solid var(--line); background:var(--panel); border-radius:7px; padding:7px 29px 7px 10px; min-width:168px; }
+.preview-description { color:var(--muted); font-size:12px; margin:9px 0 18px; min-height:20px; }
+.legend { display:flex; gap:17px; align-items:center; flex-wrap:wrap; color:var(--muted); font-size:11px; padding:11px 15px; margin-bottom:20px; background:var(--subtle); border:1px solid var(--line); border-radius:8px; }
+.legend-item { display:inline-flex; gap:7px; align-items:center; }
+.legend-swatch { display:inline-block; width:15px; height:7px; background:var(--green); border-radius:2px; }
+.legend-swatch.today { background:repeating-linear-gradient(120deg,transparent 0 3px,#ffffff66 3px 5px),var(--green); }
+.legend-swatch.today.rail { height:3px; background:var(--accent); }
+.legend-swatch.today.bracket { height:7px; background:none; border:1px solid var(--accent); border-top:0; border-radius:0 0 2px 2px; }
+.legend-tick { width:2px; height:13px; background:var(--text); }
+.legend-right { margin-left:auto; color:var(--soft); font-variant-numeric:tabular-nums; }
+.cards { display:grid; grid-template-columns:repeat(2,minmax(0,364px)); justify-content:center; align-items:start; gap:24px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:24px; min-width:0; }
+.card-head { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; margin-bottom:20px; }
+.card h3 { margin:0; font-size:18px; line-height:1.4; font-weight:600; letter-spacing:-.4px; }
+.card-type { display:block; margin-top:3px; color:var(--soft); font-size:12px; }
+.plan { color:var(--text); background:var(--track); padding:4px 9px; border-radius:20px; font-size:10px; line-height:1.4; font-weight:600; white-space:nowrap; }
+.quota { position:relative; margin-bottom:18px; }
+.quota:last-child { margin-bottom:0; }
+.quota-label { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; color:var(--muted); font-size:13px; }
+.quota-label > span:first-child { min-width:0; }
+.quota-value { display:flex; align-items:center; gap:9px; flex-shrink:0; font-variant-numeric:tabular-nums; }
+.percent { color:var(--muted); }
+.today-badge { background:none; border:0; border-radius:4px; color:var(--text); padding:0; font-size:11px; font-weight:550; white-space:nowrap; text-decoration:underline dotted var(--muted); text-underline-offset:4px; }
+.today-badge .value { color:var(--text); }
+.today-badge.unknown { color:var(--muted); font-weight:400; }
+.divider { color:var(--soft); opacity:.5; font-size:11px; }
+.bar-wrap { position:relative; padding:2px 0; }
+.bar { height:6px; width:100%; background:var(--track); border-radius:6px; position:relative; }
+.fill { position:absolute; top:0; left:0; height:100%; border-radius:6px; background:var(--quota-color); }
+.today-segment { position:absolute; right:0; top:0; height:100%; background:repeating-linear-gradient(120deg,transparent 0 3px,#ffffff70 3px 5px); border-radius:0 6px 6px 0; border-left:2px solid var(--panel); }
+.today-segment.all { border-left:0; border-radius:6px; }
+.today-segment.tiny { border-left:0; }
+.time-marker { position:absolute; width:2px; top:-3px; height:12px; background:var(--text); border-radius:1px; box-shadow:0 0 0 2px var(--panel); z-index:1; }
+.reset-label { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; color:var(--soft); font-size:11px; margin-top:5px; }
+.reset-label .status-note { color:var(--muted); }
+.daily-track { margin-top:7px; height:3px; border-radius:3px; background:var(--track); }
+.daily-fill { height:3px; border-radius:3px; background:var(--accent); }
+.daily-track.unknown { opacity:.4; }
+.daily-caption { display:flex; justify-content:space-between; align-items:center; margin-top:6px; color:var(--muted); font-size:11px; gap:8px; }
+.daily-caption .today-badge { color:var(--accent); }
+.bracket-space { height:17px; position:relative; }
+.daily-bracket { position:absolute; top:3px; height:7px; border:1px solid var(--accent); border-top:0; border-radius:0 0 3px 3px; }
+.bracket-dot { position:absolute; top:3px; width:3px; height:7px; background:var(--accent); border-radius:2px; transform:translateX(-1px); }
+.card-foot { display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--line); margin-top:24px; padding-top:13px; font-size:12px; color:var(--muted); }
+.card-foot strong { color:var(--text); font-weight:550; }
+.scope-tag { font-size:10px; color:var(--soft); border:1px solid var(--line); padding:1px 5px; border-radius:4px; margin-left:5px; white-space:nowrap; }
+.review-notes { margin-top:24px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:22px; }
+.note { padding-top:14px; border-top:1px solid var(--line); }
+.note-label { font-size:10px; letter-spacing:1.7px; color:var(--soft); text-transform:uppercase; }
+.note h3 { margin:6px 0; font-size:13px; font-weight:600; }
+.note p { margin:0; color:var(--muted); font-size:12px; line-height:1.9; }
+details { border:1px solid var(--line); border-radius:9px; margin-top:26px; }
+summary { cursor:pointer; padding:13px 16px; color:var(--muted); font-size:12px; }
+.rules { padding:0 18px 17px; color:var(--muted); font-size:12px; line-height:1.9; }
+.rules ul { padding-left:18px; margin:0; }
+.rules strong { color:var(--text); font-weight:550; }
+footer { margin-top:25px; display:flex; justify-content:space-between; gap:14px; color:var(--soft); font-size:11px; }
+.popover { position:fixed; z-index:20; width:290px; padding:14px 16px; border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 40px #02061755; background:var(--panel); font-size:12px; }
+.popover[hidden] { display:none; }
+.popover-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.popover-title { font-weight:600; }
+.popover-close { border:0; background:none; color:var(--muted); font-size:18px; line-height:1; padding:3px; }
+.popover p { color:var(--muted); margin:9px 0; line-height:1.8; }
+.popover .equation { background:var(--subtle); color:var(--text); padding:8px 10px; border-radius:5px; font-variant-numeric:tabular-nums; }
+.popover .footnote { font-size:10px; margin-bottom:0; }
+[hidden] { display:none !important; }
+@media(min-width:1188px) { main,.topbar-inner { max-width:1204px; } .cards { grid-template-columns:repeat(3,minmax(0,364px)); } }
+@media(max-width:760px) { main { padding:25px 20px 32px; } .topbar-inner { padding:16px 20px; } h1 { font-size:26px; } .options { gap:8px; } .option { padding:15px 12px; } .option-name { font-size:13px; } .option-letter { margin-right:5px; width:19px; height:19px; } .recommend { position:absolute; top:-9px; right:10px; background:var(--bg); } .option p { font-size:11px; } .cards { gap:14px; } .card { padding:20px; } .card h3 { font-size:16px; } .card-head { gap:8px; } .plan { font-size:10px; } .quota-label { font-size:12px; } .quota-value { gap:5px; } .today-badge { font-size:10px; } .legend-right { margin-left:0; width:100%; } }
+@media(min-width:581px) and (max-width:799px) { .cards { grid-template-columns:minmax(0,364px); } }
+@media(max-width:580px) { .prototype { display:none; } .options { grid-template-columns:1fr; gap:9px; margin-top:21px; } .option { padding:13px 16px; display:grid; grid-template-columns:1fr 110px; column-gap:18px; } .option-top { justify-content:flex-start; } .recommend { position:static; } .option p { grid-column:1; } .option-preview { grid-column:2; grid-row:1 / 3; margin:5px 0 0; align-self:center; height:33px; } .mini-label { font-size:9px; margin-bottom:6px; } .cards { grid-template-columns:1fr; } .controls { width:100%; justify-content:space-between; } select { flex:1; max-width:235px; } .card { padding:22px; } .card h3 { font-size:18px; } .plan { font-size:12px; } .quota-label { font-size:13px; } .quota-value { gap:8px; } .today-badge { font-size:11px; } .review-notes { grid-template-columns:1fr; gap:13px; } .note { padding-top:12px; } .note-label { float:right; margin-top:3px; } footer { flex-direction:column; gap:3px; } }
+@media(prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="13" width="4" height="8" rx="1.5" fill="currentColor" opacity=".4"/><rect x="10" y="8" width="4" height="13" rx="1.5" fill="currentColor" opacity=".7"/><rect x="17" y="3" width="4" height="18" rx="1.5" fill="currentColor"/></svg>AI Plan Insight</div>
+    <div class="top-actions"><span class="prototype">DESIGN PREVIEW · MOCK DATA</span><button class="theme-button" id="theme-toggle" type="button">切换浅色</button></div>
+  </div>
+</header>
+<main>
+  <div class="eyebrow">Subscription / Daily consumption</div>
+  <h1>让今天的消耗，看得见。</h1>
+  <p class="intro">在现有周用量进度条上，补充<strong>北京时间今天消耗的周额度</strong>。不改变累计百分比，不增加节奏评价。<br>以下三个方案使用同一组模拟数据；选择方案，即可查看完整卡片和边界状态。</p>
+  <div class="options" role="group" aria-label="选择设计方案">
+    <button class="option" type="button" data-design="segment" aria-pressed="true">
+      <div class="option-top"><span class="option-name"><span class="option-letter">A</span>分段高亮</span><span class="recommend">推荐</span></div>
+      <p>今日部分加纹理，仍是一根进度条</p>
+      <div class="option-preview" aria-hidden="true"><div class="mini-label"><span>周累计 62%</span><span class="mini-today">今日 16%</span></div><div class="mini-track"><div class="mini-fill"><span class="mini-segment"></span></div></div></div>
+    </button>
+    <button class="option" type="button" data-design="rail" aria-pressed="false">
+      <div class="option-top"><span class="option-name"><span class="option-letter">B</span>双轨对照</span></div>
+      <p>累计看主条，今日看下方细轨</p>
+      <div class="option-preview" aria-hidden="true"><div class="mini-label"><span>周累计 62%</span><span class="mini-today">今日 16%</span></div><div class="mini-track"><div class="mini-fill"></div></div><div class="mini-under"></div></div>
+    </button>
+    <button class="option" type="button" data-design="bracket" aria-pressed="false">
+      <div class="option-top"><span class="option-name"><span class="option-letter">C</span>区间括线</span></div>
+      <p>保留原条，用括线标出今日增量</p>
+      <div class="option-preview" aria-hidden="true"><div class="mini-label"><span>周累计 62%</span><span class="mini-today">今日 16%</span></div><div class="mini-track"><div class="mini-fill"></div><div class="mini-bracket"></div></div></div>
+    </button>
+  </div>
+  <section class="workspace" aria-labelledby="preview-heading">
+    <div class="toolbar">
+      <div class="preview-title"><h2 id="preview-heading">A / 分段高亮</h2><span class="live-label">卡片实景预览</span></div>
+      <div class="controls"><label for="scenario">数据状态</label><select id="scenario"><option value="normal">正常使用</option><option value="tiny">今日极少用量</option><option value="zero">今日未使用</option><option value="missing">首次启用 · 缺少基线</option><option value="partial">今日才开始采集</option><option value="reset">今日发生周重置</option><option value="stale">数据更新延迟</option></select></div>
+    </div>
+    <p class="preview-description" id="design-description" aria-live="polite"></p>
+    <div class="legend"><span class="legend-item"><i class="legend-swatch"></i>本周已用</span><span class="legend-item"><i class="legend-swatch today" id="today-legend"></i><span id="today-legend-text">其中：今日已用</span></span><span class="legend-item"><i class="legend-tick"></i>周时间进度</span><span class="legend-right" id="sample-time">模拟时间 · 12 月 4 日 16:30 · 北京时间</span></div>
+    <div class="cards" id="cards"></div>
+  </section>
+  <div class="review-notes">
+    <div class="note"><div class="note-label">Visual</div><h3 id="visual-title"></h3><p id="visual-note"></p></div>
+    <div class="note"><div class="note-label">Meaning</div><h3>16% 是周额度，不是增长率</h3><p>例如零点累计 46%，现在累计 62%，则今日消耗周额度的 16%。点击卡片里的今日数值，查看计算口径。</p></div>
+    <div class="note"><div class="note-label">Scope</div><h3>只增强指定用量条</h3><p>Claude 周用量（排除 Fable）、Antigravity 两个周用量、GLM 周用量，以及 Sub2API 周额度。其余保持原样。</p></div>
+  </div>
+  <details>
+    <summary>数据口径与历史存储建议 · 确认样式后再接入</summary>
+    <div class="rules"><ul>
+      <li><strong>历史保留：</strong>复用现有 SQLite 持久化成功采样，建议保留 48 小时，满足至少 25 小时；按订阅实例与额度窗口分别记录，不保存凭据。</li>
+      <li><strong>北京时间：</strong>“今日”从 Asia/Shanghai 的 00:00 起算，不随浏览器或服务器时区变化。用零点附近快照计算，并展示采样时间；非连续计量存在采样误差。</li>
+      <li><strong>缺少基线：</strong>显示“今日 —”，而不是 0；若仅有今天 10:20 起的记录，则显示“已观测 ≥ 8%”和起始时间，不冒充完整全天数据。</li>
+      <li><strong>跨周重置：</strong>依据重置周期分段累计；若有完整周期边界数据，展示全天合计。主条只表示当前周周期，不能把前一周期的消耗直接拼入主条；边界采样不足时只展示已观测下限。</li>
+      <li><strong>数据异常：</strong>失败或重复的旧快照不当作新用量。额度变化、非重置回退和长时间断档需降低可信度，不能简单把负数截成零。</li>
+      <li><strong>Sub2API：</strong>这里只预览接口明确返回周额度的套餐，附今日美元金额。现有界面只取第一个 USD 窗口，实装需明确选择周窗口；缺少重置时间时不显示时间刻度。钱包余额、只有月额度的套餐不冒充周额度，范围待确认。</li>
+    </ul></div>
+  </details>
+  <footer><span>独立交互 mock · 全部为模拟数据 · 不连接任何供应商或线上接口</span><span>方案确认后，再接入历史采样与实际计算。</span></footer>
+</main>
+<div class="popover" id="usage-popover" role="dialog" aria-labelledby="popover-title" hidden>
+  <div class="popover-head"><span class="popover-title" id="popover-title">今日周用量</span><button type="button" class="popover-close" aria-label="关闭用量说明">×</button></div>
+  <div id="popover-content"></div>
+</div>
+<script>
+'use strict';
+const designs = {
+  segment: { title:'A / 分段高亮', description:'保留原有用量颜色；斜纹区间代表今日，累计值旁增加今日数值。卡片高度基本不变。', visualTitle:'信息增加，卡片不增高', visualNote:'原有绿 / 黄 / 红阈值色不变，斜纹独立表达“今日”，避免和额度告警混淆。今日极少时，以数字为准。' },
+  rail: { title:'B / 双轨对照', description:'主条完全不变，下方增加一条较细的今日用量条。两条都以完整周额度为 100%。', visualTitle:'最直观，但更占垂直空间', visualNote:'今日有独立细轨，和周累计明确分开。周重置日也能表达跨周期合计，但每个周窗口会多占一行。' },
+  bracket: { title:'C / 区间括线', description:'主条完全不变，在零点累计与当前累计之间加一条轻量括线；今日数值仍放在右上角。', visualTitle:'最克制，适合低干扰界面', visualNote:'不改变条内填色，括线标明从哪里增长到哪里。小于 1% 时括线不易辨认，需要搭配右上方数值。' }
+};
+const data = [
+  { name:'Claude 订阅', plan:'Max 20×', rows:[
+    { name:'5 小时', total:28, reset:'19:00 重置' },
+    { name:'7 天', total:62, today:16, elapsed:54, reset:'12月7日 22:00 重置', eligible:true },
+    { name:'7 天 · Fable', total:21, reset:'12月7日 22:00 重置', excluded:true }
+  ], foot:['订阅窗口','Fable 不增加今日标记'] },
+  { name:'Antigravity', plan:'Google AI Ultra', rows:[
+    { name:'Gemini 模型 · 5小时', total:18, reset:'18:30 重置' },
+    { name:'Claude 模型 · 5小时', total:9, reset:'18:30 重置' },
+    { name:'Gemini 模型 · 周', total:47, today:11, elapsed:59, reset:'12月7日 13:23 重置', eligible:true },
+    { name:'Claude 模型 · 周', total:81, today:23, elapsed:71, reset:'12月6日 17:13 重置', eligible:true }
+  ] },
+  { name:'GLM Coding Plan', plan:'Max', rows:[
+    { name:'5 小时', total:35, reset:'19:30 重置' },
+    { name:'1 周', total:92, today:14, elapsed:67, reset:'12月6日 23:56 重置', eligible:true },
+    { name:'1 月 MCP 调用数量', total:24, reset:'12月28日 10:30 重置' }
+  ], foot:['今日调用','3.62 M tokens · 128 次'] },
+  { name:'Sub2API', plan:'订阅套餐', rows:[
+    { name:'周额度', total:58, today:6.4, elapsed:null, reset:'$116.00 / $200.00', eligible:true, limit:200 }
+  ], foot:['适用范围','接口返回周额度的套餐'] }
+];
+const params = new URLSearchParams(location.search);
+let design = Object.hasOwn(designs, params.get('design')) ? params.get('design') : 'segment';
+const scenarioSelect = document.getElementById('scenario');
+if (Array.from(scenarioSelect.options).some(option => option.value === params.get('scenario'))) scenarioSelect.value = params.get('scenario');
+if (['light', 'dark'].includes(params.get('theme'))) document.documentElement.dataset.theme = params.get('theme');
+const fmt = number => Number(number.toFixed(2)).toString();
+const escapeHTML = value => String(value).replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
+const clamp = number => Math.max(0, Math.min(100, number));
+let renderedRows = [];
+let popoverTrigger = null;
+function stateFor(row) {
+  const state = {...row, kind:scenarioSelect.value};
+  if (!row.eligible) return state;
+  if (state.kind === 'tiny') state.today = 0.2;
+  if (state.kind === 'zero') state.today = 0;
+  if (state.kind === 'missing') state.today = null;
+  if (state.kind === 'partial') state.today = 8;
+  if (state.kind === 'reset') { state.total = 9; state.today = 17; state.elapsed = row.elapsed === null ? null : 4.5; state.reset = row.limit ? '$18.00 / $200.00' : '12月11日 09:00 重置'; }
+  return state;
+}
+function todayText(row) {
+  if (row.kind === 'missing') return '今日 —';
+  if (row.kind === 'partial') return `已观测 ≥ ${fmt(row.today)}%`;
+  return `今日 ${fmt(row.today)}%`;
+}
+function rowHTML(original) {
+  const row = stateFor(original);
+  const id = renderedRows.push(row) - 1;
+  const color = row.total >= 85 ? 'var(--red)' : row.total >= 60 ? 'var(--yellow)' : 'var(--green)';
+  const badge = row.eligible ? `<button type="button" class="today-badge ${row.today === null ? 'unknown' : ''}" data-row="${id}" aria-haspopup="dialog" aria-expanded="false" aria-label="${escapeHTML(row.name)}，${todayText(row)}，查看计算说明">${todayText(row)}</button>` : '';
+  const known = row.today !== null;
+  const reset = row.kind === 'reset';
+  const paintedToday = reset ? row.total : row.today;
+  const start = row.total - (paintedToday || 0);
+  const segment = row.eligible && design === 'segment' && known && paintedToday > 0 ? `<span class="today-segment ${start === 0 ? 'all' : ''} ${paintedToday < 1 ? 'tiny' : ''}" style="width:${row.total ? clamp(paintedToday / row.total * 100) : 0}%"></span>` : '';
+  const marker = row.eligible && row.elapsed !== null ? `<span class="time-marker" style="left:calc(${row.elapsed}% - 1px)" title="周时间已过 ${fmt(row.elapsed)}%" aria-hidden="true"></span>` : '';
+  let extra = '';
+  if (row.eligible && design === 'rail') {
+    extra = `<div class="daily-track ${known ? '' : 'unknown'}" aria-hidden="true"><div class="daily-fill" style="width:${clamp(row.today || 0)}%"></div></div><div class="daily-caption"><span>${reset ? '今日跨周期合计' : '今日 / 周额度'}</span>${badge}</div>`;
+  }
+  if (row.eligible && design === 'bracket') {
+    extra = `<div class="bracket-space" aria-hidden="true">${known && paintedToday > 0 ? `<span class="daily-bracket" style="left:${start}%;width:${paintedToday}%"></span>` : known ? `<span class="bracket-dot" style="left:${row.total}%"></span>` : ''}</div>`;
+  }
+  let note = '';
+  if (row.eligible) {
+    if (row.kind === 'missing') note = '缺少零点基线';
+    if (row.kind === 'partial') note = '仅统计 10:20 后已观测用量';
+    if (reset) note = design === 'rail' ? '09:00 周重置 · 今日含上周期 8%' : '09:00 周重置 · 条内仅示本周期 9%';
+    if (row.kind === 'stale') note = '更新延迟 · 数据截至 14:30';
+  }
+  const amount = row.limit && known ? `今日${row.kind === 'partial' ? '已观测 ≥' : ''} $${(row.limit * row.today / 100).toFixed(2)}` : '';
+  return `<div class="quota ${row.eligible ? 'weekly' : ''}" style="--quota-color:${color}">
+    <div class="quota-label"><span>${escapeHTML(row.name)}${row.excluded ? '<span class="scope-tag">保持原样</span>' : ''}</span><span class="quota-value">${row.eligible && design !== 'rail' ? badge + '<span class="divider" aria-hidden="true">/</span>' : ''}<span class="percent">${fmt(row.total)}%</span></span></div>
+    <div class="bar-wrap"><div class="bar" role="progressbar" aria-label="${escapeHTML(row.name)}累计已用" aria-valuenow="${row.total}" aria-valuemin="0" aria-valuemax="100" aria-valuetext="累计 ${fmt(row.total)}%${row.eligible ? '，' + todayText(row) : ''}${row.eligible && row.elapsed !== null ? '，周时间已过 ' + fmt(row.elapsed) + '%' : ''}"><div class="fill" style="width:${clamp(row.total)}%">${segment}</div>${marker}</div></div>
+    ${extra}<div class="reset-label"><span>${escapeHTML(row.reset)}</span>${amount ? `<span>${amount}</span>` : ''}${note ? `<span class="status-note">${note}</span>` : ''}</div>
+  </div>`;
+}
+function render() {
+  closePopover(false);
+  renderedRows = [];
+  document.querySelectorAll('[data-design]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.design === design)));
+  document.getElementById('preview-heading').textContent = designs[design].title;
+  document.getElementById('design-description').textContent = designs[design].description;
+  document.getElementById('visual-title').textContent = designs[design].visualTitle;
+  document.getElementById('visual-note').textContent = designs[design].visualNote;
+  document.getElementById('today-legend').className = `legend-swatch today ${design === 'segment' ? '' : design}`;
+  document.getElementById('today-legend-text').textContent = design === 'rail' ? '今日已用（同周额度刻度）' : '其中：今日已用';
+  document.getElementById('cards').innerHTML = data.map(card => `<article class="card"><div class="card-head"><div><h3>${card.name}</h3><span class="card-type">${card.name === 'Sub2API' ? '周额度套餐 · 设计示意' : '个人订阅 · 模拟实例'}</span></div><span class="plan">${card.plan}</span></div>${card.rows.map(rowHTML).join('')}${card.foot ? `<div class="card-foot"><span>${card.foot[0]}</span><strong>${card.foot[1]}</strong></div>` : ''}</article>`).join('');
+  document.getElementById('theme-toggle').textContent = document.documentElement.dataset.theme === 'dark' ? '切换浅色' : '切换深色';
+}
+function closePopover(restoreFocus = true) {
+  document.getElementById('usage-popover').hidden = true;
+  if (popoverTrigger) {
+    popoverTrigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && popoverTrigger.isConnected) popoverTrigger.focus();
+    popoverTrigger = null;
+  }
+}
+function openPopover(trigger) {
+  if (trigger === popoverTrigger) { closePopover(); return; }
+  closePopover(false);
+  const row = renderedRows[Number(trigger.dataset.row)];
+  const popover = document.getElementById('usage-popover');
+  document.getElementById('popover-title').textContent = `${row.name.split(' · $')[0]} · 今日用量`;
+  let explanation = '北京时间 12 月 4 日 00:00 至 16:30，占完整周额度的比例。';
+  let equation = `${fmt(row.total)}% − ${fmt(row.total - (row.today || 0))}% = ${fmt(row.today || 0)}%`;
+  let footnote = '模拟基线采样：00:00 · 当前采样：16:30。是周额度百分点之差，不是相对增长率。';
+  if (row.kind === 'missing') { explanation = '没有可用的北京时间零点基线，无法推断今天已用多少。周累计仍正常显示。'; equation = '今日 — ≠ 今日 0%'; footnote = '从首次成功采样开始积累，不回填或猜测历史。'; }
+  if (row.kind === 'partial') { explanation = '今天 10:20 才开始采集。只显示这之后已观测的消耗下限，00:00–10:20 的消耗未知。'; equation = `已观测 ≥ ${fmt(row.today)}% · 10:20–16:30`; footnote = '斜纹 / 括线仅表示已观测区间，不表示完整全天。'; }
+  if (row.kind === 'reset') { explanation = '今天 09:00 发生周重置。模拟数据包含完整边界快照，全天用量分两个周期累计。'; equation = '前周期 8% + 当前周期 9% = 今日 17%'; footnote = design === 'rail' ? '今日细轨为 17%；主条为当前周期 9%。若全天超过 100%，数字照实展示，细轨封顶。' : '主条只画当前周期的 9%；今日数字 17% 包含重置前 8%。真实采样若缺少边界，只能展示已观测下限。'; }
+  if (row.kind === 'stale') { explanation = '上次成功更新在北京时间 14:30，今天的数据尚未覆盖到当前 16:30。'; footnote = '模拟基线采样：00:00 · 最后成功采样：14:30。失败请求不推进采样时间。'; }
+  if (row.limit && row.today !== null) equation += ` · $${(row.limit * row.today / 100).toFixed(2)}`;
+  document.getElementById('popover-content').innerHTML = `<p>${explanation}</p><div class="equation">${equation}</div><p class="footnote">${footnote}</p>`;
+  popover.hidden = false;
+  popoverTrigger = trigger;
+  trigger.setAttribute('aria-expanded', 'true');
+  positionPopover();
+  popover.querySelector('button').focus({preventScroll:true});
+}
+function positionPopover() {
+  if (!popoverTrigger) return;
+  const popover = document.getElementById('usage-popover');
+  const rect = popoverTrigger.getBoundingClientRect();
+  const width = popover.offsetWidth;
+  const height = popover.offsetHeight;
+  popover.style.left = `${Math.min(Math.max(12, rect.right - width), window.innerWidth - width - 12)}px`;
+  popover.style.top = `${Math.min(window.innerHeight - height - 12, rect.bottom + height + 16 > window.innerHeight ? Math.max(12, rect.top - height - 9) : Math.max(12, rect.bottom + 9))}px`;
+}
+document.querySelectorAll('[data-design]').forEach(button => button.addEventListener('click', () => { design = button.dataset.design; render(); }));
+scenarioSelect.addEventListener('change', render);
+document.getElementById('theme-toggle').addEventListener('click', () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; render(); });
+document.getElementById('cards').addEventListener('click', event => { const trigger = event.target.closest('[data-row]'); if (trigger) openPopover(trigger); });
+document.querySelector('.popover-close').addEventListener('click', () => closePopover());
+document.addEventListener('click', event => { if (!event.target.closest('.popover') && !event.target.closest('[data-row]')) closePopover(false); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closePopover(); });
+window.addEventListener('resize', () => closePopover(false));
+window.addEventListener('scroll', positionPopover, {passive:true});
+render();
+</script>
+</body>
+</html>

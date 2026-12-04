@@ -29,6 +29,52 @@ def client(tmp_path: Path) -> TestClient:
     web_mod._config_service = None
 
 
+class TestDailyQuotaHistory:
+    def test_only_successful_pushes_append_history(self, client: TestClient):
+        import sqlite3
+        import ai_plan_insight.web as web_mod
+
+        headers = {"Authorization": "Bearer test-secret"}
+        payload = {
+            "seven_day": {"utilization": 30.2},
+            "five_hour": {"utilization": 10},
+            "fable": {"utilization": 5},
+        }
+        assert client.post("/api/push/v2/claude-work", json=payload, headers=headers).status_code == 200
+        limits = client.get("/api/usage/v2").json()[0]["limits"]
+        assert limits[0]["daily_usage"] is None
+        assert limits[2]["daily_usage"] is None
+        assert limits[1]["daily_usage"]["status"] == "unavailable"
+        assert limits[1]["daily_usage"]["percent"] is None
+        assert float(limits[1]["used"]) == 30.2
+        for _ in range(2):
+            client.get("/api/usage/v2")
+        assert client.post("/api/push/v2/claude-work", json={"error": "upstream failed"}, headers=headers).status_code == 200
+        assert client.post("/api/push/v2/claude-work", json=payload).status_code == 401
+        with sqlite3.connect(web_mod._usage_db_path) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM provider_quota_history").fetchone()[0] == 3
+        payload["seven_day"]["utilization"] = 30.4
+        assert client.post("/api/push/v2/claude-work", json=payload, headers=headers).status_code == 200
+        daily = client.get("/api/usage/v2").json()[0]["limits"][1]["daily_usage"]
+        assert daily["status"] == "partial"
+        assert daily["percent"] == 0.2
+
+    def test_deleted_instance_does_not_leave_reusable_history(self, client: TestClient):
+        import sqlite3
+        import ai_plan_insight.web as web_mod
+        from ai_plan_insight import config_store
+
+        response = client.post(
+            "/api/push/v2/claude-work", json={"seven_day": {"utilization": 30}},
+            headers={"Authorization": "Bearer test-secret"},
+        )
+        assert response.status_code == 200
+        with sqlite3.connect(web_mod._usage_db_path) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM provider_quota_history").fetchone()[0] == 1
+            config_store.delete_instance(conn, "claude-work")
+            assert conn.execute("SELECT COUNT(*) FROM provider_quota_history").fetchone()[0] == 0
+
+
 class TestV2Status:
     def test_status_enabled(self, client: TestClient):
         resp = client.get("/api/status/v2")

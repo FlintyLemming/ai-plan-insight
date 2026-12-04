@@ -85,8 +85,8 @@ def _convert_claude(instance_id: str, title: str, payload: ClaudePushRequest) ->
         limits.append(
             LimitResponse(
                 duration=7, time_unit="天", limit="100",
-                used=str(int(payload.seven_day.utilization)),
-                remaining=str(int(100 - payload.seven_day.utilization)),
+                used=str(payload.seven_day.utilization),
+                remaining=str(100 - payload.seven_day.utilization),
                 reset_time=payload.seven_day.resets_at,
                 window_seconds=WEEK_SECONDS,
             )

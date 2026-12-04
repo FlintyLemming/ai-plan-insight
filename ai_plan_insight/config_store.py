@@ -256,6 +256,7 @@ def update_instance(conn: sqlite3.Connection, instance_id: str, row: InstanceRow
     if row.instance_id != instance_id:
         raise ValueError("instance_id is immutable; delete and recreate to rename")
     validate_row(row)
+    previous = get_instance(conn, instance_id)
     now = datetime.now().astimezone().isoformat()
     cur = conn.execute(
         "UPDATE provider_instance SET type = ?, mode = ?, label = ?, sort_order = ?, "
@@ -268,6 +269,12 @@ def update_instance(conn: sqlite3.Connection, instance_id: str, row: InstanceRow
     if cur.rowcount == 0:
         conn.rollback()
         raise KeyError(instance_id)
+    if previous and (previous.type, previous.mode, previous.credentials) != (
+        row.type, row.mode, row.credentials,
+    ):
+        conn.execute("DELETE FROM provider_v2_item WHERE instance_id = ?", (instance_id,))
+        conn.execute("DELETE FROM provider_v2_snapshot WHERE instance_id = ?", (instance_id,))
+        conn.execute("DELETE FROM provider_quota_history WHERE instance_id = ?", (instance_id,))
     _bump_version(conn)
     conn.commit()
 
@@ -282,6 +289,7 @@ def delete_instance(conn: sqlite3.Connection, instance_id: str) -> None:
         raise KeyError(instance_id)
     conn.execute("DELETE FROM provider_v2_item WHERE instance_id = ?", (instance_id,))
     conn.execute("DELETE FROM provider_v2_snapshot WHERE instance_id = ?", (instance_id,))
+    conn.execute("DELETE FROM provider_quota_history WHERE instance_id = ?", (instance_id,))
     _bump_version(conn)
     conn.commit()
 
@@ -963,6 +971,16 @@ def import_config(conn: sqlite3.Connection, payload: dict) -> None:
     """
     rows, aliases, prices, hidden_price_models, ttl, secret, enforce = parse_import_payload(payload)
     now = datetime.now().astimezone().isoformat()
+    replacements = {row.instance_id: row for row in rows}
+    for previous in list_instances(conn):
+        replacement = replacements.get(previous.instance_id)
+        if replacement and (previous.type, previous.mode, previous.credentials) == (
+            replacement.type, replacement.mode, replacement.credentials,
+        ):
+            continue
+        conn.execute("DELETE FROM provider_v2_item WHERE instance_id = ?", (previous.instance_id,))
+        conn.execute("DELETE FROM provider_v2_snapshot WHERE instance_id = ?", (previous.instance_id,))
+        conn.execute("DELETE FROM provider_quota_history WHERE instance_id = ?", (previous.instance_id,))
     conn.execute("DELETE FROM provider_instance")
     for row in rows:
         conn.execute(

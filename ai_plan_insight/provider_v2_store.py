@@ -1,9 +1,5 @@
 # ai_plan_insight/provider_v2_store.py
-"""SQLite store for v2 provider instance snapshots.
-
-Separate tables from the old provider_snapshot / provider_item / push_card_snapshot.
-Uses UPSERT (one row per instance_id) instead of append-only history.
-"""
+"""SQLite snapshots and retained quota samples for provider instances."""
 from __future__ import annotations
 
 import logging
@@ -12,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .api_schemas import UsageResponse
+from . import quota_history
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +44,7 @@ def init_v2_schema(conn: sqlite3.Connection) -> None:
     """Create v2 tables idempotently. Caller must commit."""
     conn.execute(_CREATE_V2_SNAPSHOT)
     conn.execute(_CREATE_V2_ITEM)
+    quota_history.init_schema(conn)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_provider_v2_item_instance "
         "ON provider_v2_item(instance_id)"
@@ -96,6 +94,7 @@ def upsert_v2_snapshot(
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [(instance_id, *item) for item in items],
         )
+    quota_history.record(conn, instance_id, type_name, mode, usage, recorded_at)
 
 
 def _extract_items(usage: UsageResponse) -> list[tuple]:

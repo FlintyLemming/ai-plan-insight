@@ -8,6 +8,19 @@ class UsageDetailResponse(BaseModel):
     usage: int
 
 
+class DailyQuotaUsageResponse(BaseModel):
+    date: str
+    status: Literal["ok", "partial", "unavailable"]
+    percent: float | None = None
+    used: float | None = None
+    segment_percent: float | None = None
+    baseline_at: str | None = None
+    updated_at: str | None = None
+    reason: str | None = None
+    estimated: bool = False
+    reset: bool = False
+
+
 class LimitResponse(BaseModel):
     duration: int
     time_unit: str
@@ -20,6 +33,7 @@ class LimitResponse(BaseModel):
     # See LimitDetail.window_seconds: present only on limits whose bar shows
     # the time-progress tick.
     window_seconds: int | None = None
+    daily_usage: DailyQuotaUsageResponse | None = None
 
 
 class TokenUsageResponse(BaseModel):
