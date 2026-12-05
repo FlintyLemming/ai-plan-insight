@@ -1,13 +1,19 @@
-name: Build and Push Docker Image
+name: Build, Push and Deploy Docker Image
 
 on:
   push:
     tags:
       - 'v*'
 
+concurrency:
+  group: deploy-idc-hf-linux
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -26,6 +32,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and Push
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -34,3 +41,41 @@ jobs:
           tags: |
             ghcr.io/flintylemming/ai-plan-insight:latest
             ghcr.io/flintylemming/ai-plan-insight:${{ github.ref_name }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Deploy to idc-hf-linux
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$ssh_dir/key"
+          chmod 600 "$ssh_dir/key"
+          printf '%s\n' '[112.31.107.190]:8850 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlO7GG1F5XVpwXdTBg52cmQvt/jzhVfoOp0ARmum9Bq' > "$ssh_dir/known_hosts"
+
+          ssh -T -i "$ssh_dir/key" -p 8850 \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=4 \
+            flintylemming@112.31.107.190 "bash -se -- '$IMAGE_DIGEST'" <<'DEPLOY'
+            set -euo pipefail
+            cd /home/flintylemming/appdata/8848-ai-service-usage
+            image=mirror-ghcr.flinty.moe/flintylemming/ai-plan-insight
+            docker pull "$image@$1"
+            docker tag "$image@$1" "$image:latest"
+            docker compose up -d --no-deps --pull never --wait --wait-timeout 120 ai-plan-insight
+          DEPLOY
