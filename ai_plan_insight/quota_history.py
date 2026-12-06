@@ -12,6 +12,10 @@ from .models import WEEK_SECONDS
 BEIJING = timezone(timedelta(hours=8))
 RETENTION_SECONDS = 48 * 3600
 BASELINE_MAX_AGE = 3600
+# Upstreams that derive a reset time from "seconds remaining" wobble by under a second.
+RESET_JITTER = 5.0
+# Antigravity floors a new window's start to the minute.
+RESET_SLACK = 60.0
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
@@ -125,6 +129,36 @@ def unavailable(now: datetime, reason: str = "storage_unavailable") -> DailyQuot
     )
 
 
+def _expired(sample: _Sample) -> bool:
+    return sample.reset_at is not None and sample.reset_at < sample.at - RESET_JITTER
+
+
+def _same_window(a: float | None, b: float | None) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(a - b) <= RESET_JITTER
+
+
+@dataclass
+class _Cycle:
+    """Today's observation of one quota window, counted as net growth.
+
+    Net growth, not a sum of increments: some upstreams (Antigravity) report
+    the same window lower and then higher again, and the latest reading is the
+    one the card shows as the window's total.
+    """
+    base: float
+    last: float
+    # First reading after midnight, for a base taken before it: a lower bound
+    # must not include growth that may belong to yesterday.
+    after_midnight: float | None = None
+    after_midnight_at: float | None = None
+
+    def consumed(self, lower_bound: bool) -> float:
+        base = self.after_midnight if lower_bound and self.after_midnight is not None else self.base
+        return self.last - base
+
+
 def _calculate(
     samples: list[_Sample], limit: LimitResponse, now: datetime,
 ) -> DailyQuotaUsageResponse:
@@ -139,7 +173,7 @@ def _calculate(
         return result
 
     midnight = now.astimezone(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    if latest.at < midnight or (latest.reset_at is not None and latest.reset_at < latest.at):
+    if latest.at < midnight or _expired(latest):
         result.reason = "stale"
         return result
     baseline_index = 0
@@ -148,81 +182,98 @@ def _calculate(
             baseline_index = index
     samples = samples[baseline_index:]
     baseline = samples[0]
-    result.baseline_at = _iso(baseline.at)
+    baseline_at = baseline.at
     partial = baseline.at > midnight
-    result.estimated = baseline.at < midnight
-    consumed = 0.0
-    segment = 0.0
-    boundary_delta = 0.0
-    boundary_in_segment = 0.0
-    boundary_sample = None
+    estimated = baseline.at < midnight
     reason = "missing_baseline" if partial else None
+    reset = False
+    # Whether a lower bound rests on anything observed today.
+    evidence = False
+    closed: list[_Cycle] = []
+    cycle = _Cycle(base=baseline.used, last=baseline.used)
 
     cycle_start = baseline.reset_at - WEEK_SECONDS if baseline.reset_at is not None else None
-    if cycle_start is not None and midnight <= cycle_start <= baseline.at:
-        consumed = segment = baseline.used
-        result.baseline_at = _iso(cycle_start)
-        partial = cycle_start > midnight
-        result.estimated = False
-        result.reset = partial
+    if cycle_start is not None and midnight - RESET_JITTER <= cycle_start <= baseline.at + RESET_JITTER:
+        # The window began today, so everything it has counted is today's.
+        cycle.base = 0.0
+        evidence = True
+        baseline_at = max(cycle_start, midnight)
+        partial = cycle_start > midnight + RESET_JITTER
+        estimated = False
+        reset = partial
         reason = "reset" if partial else None
-    elif len(samples) == 1 and partial:
-        return result
 
     for previous, sample in zip(samples, samples[1:]):
         if sample.quota != previous.quota:
             result.reason = "quota_changed"
             return result
-        if sample.reset_at != previous.reset_at:
-            known_reset = (
-                previous.reset_at is not None and sample.reset_at is not None
-                and math.isclose(sample.reset_at - previous.reset_at, WEEK_SECONDS, rel_tol=0, abs_tol=1e-6)
-                and previous.at <= previous.reset_at <= sample.at
-            )
-            if not known_reset:
-                result.reason = "window_changed"
+        if _same_window(previous.reset_at, sample.reset_at):
+            if _expired(sample):
+                result.reason = "stale"
                 return result
-            if previous.reset_at < midnight:
-                consumed = segment = 0.0
-                partial = True
-                reason = "missing_baseline"
-                result.baseline_at = _iso(sample.at)
-            elif previous.reset_at == midnight:
-                consumed = segment = sample.used
-                partial = False
-                reason = None
-                result.estimated = False
-                result.baseline_at = _iso(midnight)
-            else:
-                consumed += sample.used
-                segment = sample.used
-                boundary_in_segment = 0.0
-                # The final pre-reset consumption is unknown between successful samples.
-                partial = partial or previous.at != previous.reset_at
-                result.reset = True
-                reason = "reset" if partial else None
+            if previous.at >= midnight:
+                evidence = True
+            elif sample.at >= midnight:
+                cycle.after_midnight, cycle.after_midnight_at = sample.used, sample.at
+                # Growth across midnight is the only part that may be yesterday's.
+                estimated = estimated and sample.used != previous.used
+            cycle.last = sample.used
             continue
-        if sample.reset_at is not None and sample.reset_at < sample.at:
-            result.reason = "stale"
+        start = sample.reset_at - WEEK_SECONDS if sample.reset_at is not None else None
+        # A new window must have opened between the two samples.
+        if (previous.reset_at is None or start is None
+                or not previous.at - RESET_SLACK <= start <= sample.at + RESET_JITTER):
+            result.reason = "window_changed"
             return result
-        delta = sample.used - previous.used
-        if delta < -1e-9:
-            result.reason = "counter_decreased"
-            return result
-        consumed += max(0.0, delta)
-        segment += max(0.0, delta)
-        if previous.at < midnight <= sample.at:
-            boundary_delta = boundary_in_segment = max(0.0, delta)
-            boundary_sample = sample.at
+        if start < midnight - RESET_JITTER:
+            # The new window also counted yesterday: only its later growth is today's.
+            closed = []
+            cycle = _Cycle(base=sample.used, last=sample.used)
+            partial = True
+            reason = "missing_baseline"
+            baseline_at = sample.at
+            continue
+        if start <= midnight + RESET_JITTER:
+            closed = []
+            cycle = _Cycle(base=0.0, last=sample.used)
+            partial = False
+            reason = None
+            estimated = False
+            evidence = True
+            baseline_at = midnight
+            continue
+        closed.append(cycle)
+        cycle = _Cycle(base=0.0, last=sample.used)
+        evidence = True
+        if previous.at < midnight:
+            # Nothing grew across midnight: the old window ends at its last reading.
+            estimated = False
+        if previous.used == 0 and previous.reset_at > sample.at + RESET_JITTER:
+            # An empty window rolling forward (Antigravity restamps an unused
+            # window's reset to now + 7 days) holds nothing to lose.
+            continue
+        reset = True
+        # The old window's use after the previous sample is unknown, unless it
+        # was due to end by then; an early reset never announces its moment.
+        scheduled = previous.reset_at <= sample.at + RESET_JITTER
+        partial = partial or not (scheduled and previous.at >= previous.reset_at - RESET_JITTER)
+        reason = "reset" if partial else None
 
-    if partial and boundary_sample is not None:
-        # A lower bound cannot include consumption that may belong to yesterday.
-        consumed -= boundary_delta
-        segment -= boundary_in_segment
-        result.baseline_at = _iso(boundary_sample)
-        result.estimated = False
+    cycles = [*closed, cycle]
+    parts = [c.consumed(partial) for c in cycles]
+    if any(part < -1e-9 for part in parts):
+        result.reason = "counter_decreased"
+        return result
+    if partial and not evidence:
+        return result
+    if partial and cycles[0].after_midnight_at is not None:
+        baseline_at = cycles[0].after_midnight_at
+    consumed = max(0.0, sum(parts))
+    segment = max(0.0, parts[-1])
     result.status = "partial" if partial else "ok"
-    result.estimated = result.estimated and not partial
+    result.baseline_at = _iso(baseline_at)
+    result.estimated = estimated and not partial
+    result.reset = reset
     result.used = round(consumed, 10)
     result.percent = round(consumed / latest.quota * 100, 10)
     result.segment_percent = round(min(segment, latest.used) / latest.quota * 100, 10)

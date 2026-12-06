@@ -403,6 +403,87 @@ def test_reset_timestamp_drift_cannot_prove_a_midnight_zero(db):
     current = sample(db, NOW.isoformat(), 12, reset_time="2026-12-10T23:59:30+08:00")
     result = summary(db, current)
     assert result.status == "unavailable"
+    assert result.reason == "missing_baseline"
+    assert result.percent is None
+
+
+def test_sub_second_reset_jitter_keeps_the_same_window(db):
+    # Claude's weekly resets_at is recomputed per request and wobbles around 20:00.
+    sample(db, "2026-12-03T23:57:59+08:00", 87, reset_time="2026-12-06T19:59:59.632500+08:00")
+    sample(db, "2026-12-04T09:00:02+08:00", 87.5, reset_time="2026-12-06T20:00:00.313217+08:00")
+    current = sample(db, NOW.isoformat(), 88, reset_time="2026-12-06T19:59:59.580597+08:00")
+    result = summary(db, current)
+    assert result.status == "ok"
+    assert result.percent == 1
+    assert result.estimated
+    assert result.reason is None
+
+
+def test_reading_that_dips_and_recovers_counts_net_growth(db):
+    sample(db, "2026-12-04T00:00:00+08:00", 10)
+    sample(db, "2026-12-04T10:00:00+08:00", 12)
+    sample(db, "2026-12-04T13:00:00+08:00", 11.5)
+    current = sample(db, NOW.isoformat(), 13)
+    result = summary(db, current)
+    assert result.status == "ok"
+    assert result.percent == 3
+
+
+def antigravity(db, at, used, reset):
+    return sample(
+        db, at, used, instance="ag", type_name="antigravity", duration=1,
+        time_unit="Gemini 模型 · 周", limit_type="PERCENT", reset_time=reset,
+    )
+
+
+def ag_summary(db, limit, now=NOW):
+    return summary(db, limit, now=now, instance="ag", type_name="antigravity")
+
+
+def rolling(db, start, end, step=timedelta(minutes=5)):
+    # Antigravity restamps an unused window's reset to now + 7 days.
+    at = start
+    while at <= end:
+        antigravity(db, at.isoformat(), 0, (at + timedelta(days=7, seconds=-1)).isoformat())
+        at += step
+
+
+def test_antigravity_early_reset_counts_the_new_window_as_today(db):
+    # Replays 2026-12-06: the Gemini week reset early, sat empty with a rolling
+    # reset, started at first use (floored to the minute) and its reading dipped.
+    old = "2026-12-06T14:05:38+08:00"
+    antigravity(db, "2026-12-03T23:58:00+08:00", 79.45, old)
+    antigravity(db, "2026-12-04T05:56:40+08:00", 79.45, old)
+    rolling(db, datetime.fromisoformat("2026-12-04T06:01:41+08:00"), datetime.fromisoformat("2026-12-04T09:12:40+08:00"))
+    week = "2026-12-11T09:16:00+08:00"
+    for at, used in [("09:17:42", 0.41), ("10:33:06", 0.1), ("13:13:59", 0.56), ("15:59:55", 3.89)]:
+        antigravity(db, f"2026-12-04T{at}+08:00", used, week)
+    current = antigravity(db, NOW.isoformat(), 2.96, week)
+    result = ag_summary(db, current)
+    # The old week's use between 05:56:40 and the unannounced reset is unknown.
+    assert result.status == "partial"
+    assert result.reason == "reset"
+    assert result.reset
+    assert result.percent == result.segment_percent == 2.96
+
+
+def test_antigravity_window_started_today_from_empty_is_exact(db):
+    rolling(db, datetime.fromisoformat("2026-12-03T23:58:00+08:00"), datetime.fromisoformat("2026-12-04T09:13:00+08:00"))
+    current = antigravity(db, NOW.isoformat(), 2.5, "2026-12-11T09:16:00+08:00")
+    result = ag_summary(db, current)
+    assert result.status == "ok"
+    assert not result.estimated
+    assert not result.reset
+    assert result.percent == result.segment_percent == 2.5
+
+
+def test_window_starting_long_before_the_previous_sample_is_unknown(db):
+    sample(db, "2026-12-04T00:00:00+08:00", 10)
+    sample(db, "2026-12-04T12:00:00+08:00", 12)
+    # A window opened at 06:00 contradicts the 12:00 reading of the old one.
+    current = sample(db, NOW.isoformat(), 30, reset_time="2026-12-11T06:00:00+08:00")
+    result = summary(db, current)
+    assert result.status == "unavailable"
     assert result.reason == "window_changed"
 
 
