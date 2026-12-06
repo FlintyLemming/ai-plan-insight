@@ -111,16 +111,16 @@ def stripe_width(rendered):
 @pytest.mark.parametrize("state, label", [
     ({}, "今日 16%"),
     ({"estimated": True}, "今日 ≈ 16%"),
-    ({"status": "partial", "percent": 8.123}, "已观测 ≥ 8.12%"),
+    ({"status": "partial", "percent": 8.123}, "今日 ≥ 8.12%"),
     ({"status": "unavailable", "percent": None}, "今日 —"),
     ({"status": "ok", "percent": None}, "今日 —"),
     ({"status": "ok", "percent": -1}, "今日 —"),
     ({"percent": 0}, "今日 0%"),
     ({"percent": 0.004}, "今日 <0.01%"),
-    ({"status": "partial", "percent": 0.004}, "已观测 > 0%"),
+    ({"status": "partial", "percent": 0.004}, "今日 > 0%"),
     ({"percent": 125.345}, "今日 125.34%"),
     ({"date": "2026-12-03"}, "12-03 16%"),
-    ({"date": "2026-12-03", "status": "partial"}, "12-03 已观测 ≥ 16%"),
+    ({"date": "2026-12-03", "status": "partial"}, "12-03 ≥ 16%"),
 ])
 def test_daily_labels(js, state, label):
     assert js("dailyQuotaLabel(fixture)", daily(**state)) == label
@@ -179,6 +179,18 @@ def test_stripe_is_only_current_cycle_true_scale(js, used, percent, segment, exp
         assert "累计 &lt;0.01%" in rendered
 
 
+@pytest.mark.parametrize("state", [
+    {"reason": "stale"},
+    {"reset": True, "reason": "reset"},
+    {"status": "partial", "reason": "missing_baseline"},
+])
+def test_no_caption_rows_under_the_bar(js, state):
+    rendered = js("renderCard(fixture)", card([limit(daily_usage=daily(**state))]))
+    assert "daily-quota-note" not in rendered
+    for gone in ("斜纹", "周重置", "已观测", "基线", "数据截至"):
+        assert gone not in rendered
+
+
 def test_unavailable_never_paints_a_stripe_even_with_numbers(js):
     rendered = js("renderCard(fixture)", card([limit(daily_usage=daily(status="unavailable"))]))
     assert stripe_width(rendered) is None
@@ -197,7 +209,6 @@ def test_count_based_quota_does_not_truncate_fractional_usage(js):
 
 def test_beijing_date_does_not_follow_browser_timezone(js):
     assert js("beijingDate(new Date('2026-12-03T17:00:00Z'))") == "2026-12-04"
-    assert js("formatQuotaSnapshot('2026-12-03T17:00:00Z')") == "2026-12-04 01:00:00（北京时间）"
 
 
 def test_nonfinite_percentages_and_segments_are_not_rendered(js):
@@ -278,8 +289,6 @@ def test_preserves_six_pixel_theme_bar_and_no_minimum_stripe_width():
     assert "height: 6px" in bar
     assert "min-width" not in stripe
     assert "right: 0" in stripe
-    note = source.split("  .daily-quota-note {", 1)[1].split("}", 1)[0]
-    assert "overflow-wrap: anywhere" in note
     assert "repeating-linear-gradient" in stripe
     assert "--balance-card-width: 364px" in source
     assert "limit-pace" not in source

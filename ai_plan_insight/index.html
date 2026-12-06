@@ -742,7 +742,6 @@
   .daily-quota-today.unknown { color: var(--muted); font-weight: 400; }
   .daily-quota-values .daily-quota-divider { color: var(--muted-soft); font-size: 11px; }
   .daily-quota-fill { position: relative; overflow: hidden; }
-  .daily-quota-note { overflow-wrap: anywhere; }
   .daily-quota-segment {
     position: absolute;
     top: 0;
@@ -1995,16 +1994,6 @@ function beijingDate(value = new Date()) {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
-function formatQuotaSnapshot(value) {
-  if (!value) return '未知';
-  const dt = new Date(value);
-  if (!Number.isFinite(dt.getTime())) return '未知';
-  const time = dt.toLocaleTimeString('zh-CN', {
-    timeZone: DAILY_QUOTA_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  });
-  return `${beijingDate(dt)} ${time}（北京时间）`;
-}
-
 function dailyQuotaKnown(d) {
   return (d.status === 'ok' || d.status === 'partial') && quotaNumber(d.percent);
 }
@@ -2015,9 +2004,10 @@ function dailyQuotaLabel(d) {
   const day = oldDay ? d.date.slice(5) : '今日';
   if (!dailyQuotaKnown(d)) return `${day} —`;
   if (d.status === 'partial') {
+    // Partial = no full-day baseline, so the value is only a lower bound.
     // "≥ <0.01%" is not a meaningful lower bound; retain the positive signal.
     const amount = d.percent > 0 && d.percent < 0.01 ? '> 0%' : `≥ ${formatQuotaPercent(d.percent)}`;
-    return `${oldDay ? day + ' ' : ''}已观测 ${amount}`;
+    return `${day} ${amount}`;
   }
   return `${day} ${d.estimated ? '≈ ' : ''}${formatQuotaPercent(d.percent)}`;
 }
@@ -2033,10 +2023,6 @@ function renderDailyQuota(l, label, spaced = false) {
     ? `<span class="daily-quota-segment${segment >= 1 && segment < visible ? ' separated' : ''}" style="width:${segment / visible * 100}%" aria-hidden="true"></span>` : '';
   const text = dailyQuotaLabel(d);
   const elapsed = windowElapsedPercent(l);
-  let note = '';
-  if (d.reason === 'stale') note = `数据截至 ${formatQuotaSnapshot(d.updated_at).replace('（北京时间）', ' · 北京时间')}`;
-  else if (d.reset) note = '周重置 · 斜纹仅示当前周期';
-  else if (d.status === 'partial') note = '缺少完整基线 · 仅显示已观测下限';
   const amount = /USD/i.test(l.time_unit || '')
     ? `${formatUsd(parseFloat(l.used))} / ${formatUsd(parseFloat(l.limit))}` : '';
   const valueText = `累计 ${formatQuotaPercent(pct)}，${text}${elapsed === null ? '' : '，周时间已过 ' + formatQuotaPercent(elapsed)}`;
@@ -2056,7 +2042,6 @@ function renderDailyQuota(l, label, spaced = false) {
     </div>
     ${l.reset_time ? `<div class="limit-meta">${formatReset(l.reset_time)}</div>` : ''}
     ${amount ? `<div class="limit-meta daily-quota-amount">${escapeHtml(amount)}</div>` : ''}
-    ${note ? `<div class="limit-meta daily-quota-note">${escapeHtml(note)}</div>` : ''}
     ${detailsHtml ? `<div class="limit-details">${detailsHtml}</div>` : ''}
   </div>`;
 }
