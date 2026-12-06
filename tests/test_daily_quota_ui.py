@@ -13,8 +13,8 @@ INDEX_HTML = Path(__file__).resolve().parents[1] / "ai_plan_insight" / "index.ht
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
 
-# Minimal DOM for bootstrapping the complete script and exercising the non-modal
-# explanation. Layout/touch rendering is covered by browser fixture testing.
+# Minimal DOM for bootstrapping the complete script. Layout/touch rendering is
+# covered by browser fixture testing.
 RUNNER = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -133,7 +133,7 @@ def test_only_backend_tagged_limits_opt_in(js):
         limit(time_unit="7 天（Fable）", window_seconds=None, daily_usage=None),
     ]
     rendered = js("renderCard(fixture)", card(limits))
-    assert rendered.count('class="daily-quota-button') == 1
+    assert rendered.count('class="daily-quota-today') == 1
     assert rendered.count('class="daily-quota-segment') == 1
     assert rendered.count('class="bar-pace"') == 1
     assert "7 天（Fable）" in rendered
@@ -182,8 +182,7 @@ def test_stripe_is_only_current_cycle_true_scale(js, used, percent, segment, exp
 def test_unavailable_never_paints_a_stripe_even_with_numbers(js):
     rendered = js("renderCard(fixture)", card([limit(daily_usage=daily(status="unavailable"))]))
     assert stripe_width(rendered) is None
-    assert "今日 —" in rendered
-    assert "不等于 0" in rendered
+    assert '<span class="daily-quota-today unknown">今日 —</span>' in rendered
 
 
 def test_count_based_quota_does_not_truncate_fractional_usage(js):
@@ -194,29 +193,6 @@ def test_count_based_quota_does_not_truncate_fractional_usage(js):
     assert 'style="width:0.003%"' in rendered
     assert "1 周" in rendered
     assert stripe_width(rendered) == pytest.approx(200 / 3)
-
-
-@pytest.mark.parametrize("reason, explanation", [
-    ("missing_baseline", "缺少北京时间零点基线"),
-    ("sampling_gap", "采样存在断档"),
-    ("reset", "统计日内发生额度周期重置"),
-    ("counter_decreased", "非重置回退"),
-    ("quota_changed", "额度上限发生变化"),
-    ("window_changed", "额度窗口发生变化"),
-    ("stale", "数据更新延迟"),
-    ("storage_unavailable", "历史采样存储不可用"),
-])
-def test_details_explain_beijing_snapshots_and_reliability(js, reason, explanation):
-    detail = js("dailyQuotaDetail(fixture)", limit(daily_usage=daily(
-        status="partial", estimated=True, reason=reason, updated_at="2026-12-04T06:30:00Z",
-    )))
-    assert "2026-12-04（北京时间 / Asia/Shanghai），从 00:00 起算" in detail
-    assert "数据截至：2026-12-04 14:30:00（北京时间）" in detail
-    assert "参考基线：2026-12-04 00:00:00（北京时间）" in detail
-    assert "不是完整全天用量" in detail
-    assert "非精确零点计量" in detail
-    assert "不是相对用量的增长率" in detail
-    assert explanation in detail
 
 
 def test_beijing_date_does_not_follow_browser_timezone(js):
@@ -232,24 +208,15 @@ def test_nonfinite_percentages_and_segments_are_not_rendered(js):
     assert "Infinity" not in rendered
 
 
-def test_missing_snapshot_time_is_unknown_not_now(js):
-    detail = js("dailyQuotaDetail(fixture)", limit(daily_usage=daily(
-        baseline_at=None, updated_at=None, status="unavailable", percent=None,
-    )))
-    assert "数据截至：未知" in detail
-    assert "参考基线：无可用基线" in detail
-
-
-def test_native_title_escapes_api_text(js):
+def test_today_is_plain_text_and_escapes_api_text(js):
     rendered = js("renderCard(fixture)", card([limit(
         time_unit='7 天 <img src=x onerror="alert(1)">',
-        daily_usage=daily(date='" onmouseover="alert(1)'),
+        daily_usage=daily(),
     )]))
     assert '<img' not in rendered
-    assert ' onmouseover="alert' not in rendered
-    assert 'aria-haspopup="dialog"' in rendered
-    assert 'aria-controls="daily-quota-popover"' in rendered
-    assert 'title="统计日：&quot;' in rendered
+    assert '<span class="daily-quota-today">今日 16%</span>' in rendered
+    for gone in ("<button", "title=", "aria-haspopup", "daily-quota-popover", "用量说明"):
+        assert gone not in rendered
 
 
 def weekly_usd(**overrides):
@@ -268,11 +235,9 @@ def test_sub2api_selects_weekly_usd_keeps_other_primary_and_rows(js, weekly_firs
     rendered = js("renderCard(fixture)", card(limits, type="sub2api", balances={"钱包余额": "$99"}, model_stats=[
         {"model": "test-model", "requests": 3, "total_tokens": 1000},
     ]))
-    assert rendered.count('class="daily-quota-button') == 1
+    assert rendered.count('class="daily-quota-today') == 1
     assert ">周额度</span>" in rendered
     assert "今日 6.4%" in rendered
-    assert "周额度累计金额：$116.00 / $200.00" in rendered
-    assert "该日截至快照金额：$12.80" in rendered
     assert "钱包余额" in rendered and "$99" in rendered
     assert "test-model" in rendered and "3 次" in rendered
     assert "bar-pace" not in rendered
@@ -306,34 +271,6 @@ def test_sub2api_wallet_only_unchanged(js):
     assert "$99" in rendered
 
 
-def test_native_detail_can_toggle_close_and_restore_keyboard_focus(js):
-    assert js("""(() => {
-      const trigger = element('trigger');
-      trigger.title = '说明 <b>仅文本</b>';
-      trigger.dataset.dailyLabel = '周额度';
-      trigger.closest = selector => selector === '.daily-quota-button' ? trigger : null;
-      const click = () => document.listeners.click.forEach(fn => fn({ target: trigger }));
-      const popover = element('daily-quota-popover');
-      click();
-      const opened = !popover.hidden && trigger.attributes['aria-expanded'] === 'true'
-        && element('close').focused && element('daily-quota-content').textContent === trigger.title;
-      let escaped = false;
-      document.listeners.keydown.forEach(fn => fn({key: 'Escape', preventDefault() { escaped = true; }}));
-      const closed = popover.hidden && trigger.focused && escaped
-        && trigger.attributes['aria-expanded'] === 'false';
-      click(); click();
-      const toggled = popover.hidden;
-      click();
-      document.listeners.click.forEach(fn => fn({target: element('outside')}));
-      const outsideClosed = popover.hidden;
-      click();
-      document.listeners.focusin.forEach(fn => fn({target: element('outside')}));
-      const blurClosed = popover.hidden;
-      click(); renderV2Grid([]);
-      return opened && closed && toggled && outsideClosed && blurClosed && popover.hidden;
-    })()""")
-
-
 def test_preserves_six_pixel_theme_bar_and_no_minimum_stripe_width():
     source = INDEX_HTML.read_text(encoding="utf-8")
     bar = source.split("  .bar-bg {", 1)[1].split("}", 1)[0]
@@ -346,3 +283,4 @@ def test_preserves_six_pixel_theme_bar_and_no_minimum_stripe_width():
     assert "repeating-linear-gradient" in stripe
     assert "--balance-card-width: 364px" in source
     assert "limit-pace" not in source
+    assert "daily-quota-popover" not in source
