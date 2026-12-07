@@ -16,6 +16,10 @@ BASELINE_MAX_AGE = 3600
 RESET_JITTER = 5.0
 # Antigravity floors a new window's start to the minute.
 RESET_SLACK = 60.0
+# Smallest drop, as a fraction of the window, that can be a give-back rather
+# than a recomputed reading: Antigravity oscillates by under 2% of its window,
+# while resetting Claude's Fable window took 49% off the weekly total at once.
+GIVE_BACK_MIN = 0.05
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
@@ -139,6 +143,28 @@ def _same_window(a: float | None, b: float | None) -> bool:
     return abs(a - b) <= RESET_JITTER
 
 
+def _gave_back(samples: list[_Sample], index: int) -> bool:
+    """Whether the drop from samples[index] to the next reading is a give-back.
+
+    A dip that climbs back is the upstream recomputing the same window
+    (Antigravity); one that stays down is the upstream handing quota back
+    without moving the reset time (resetting Claude's model-scoped window also
+    lowers the weekly total). The newest reading has nothing after it to prove
+    either way, so it stays a dip.
+    """
+    previous, dropped = samples[index], samples[index + 1]
+    if previous.used - dropped.used < dropped.quota * GIVE_BACK_MIN:
+        return False
+    proven = False
+    for later in samples[index + 2:]:
+        if not _same_window(later.reset_at, dropped.reset_at):
+            break
+        proven = True
+        if later.used >= previous.used:
+            return False
+    return proven
+
+
 @dataclass
 class _Cycle:
     """Today's observation of one quota window, counted as net growth.
@@ -203,7 +229,7 @@ def _calculate(
         reset = partial
         reason = "reset" if partial else None
 
-    for previous, sample in zip(samples, samples[1:]):
+    for index, (previous, sample) in enumerate(zip(samples, samples[1:])):
         if sample.quota != previous.quota:
             result.reason = "quota_changed"
             return result
@@ -211,6 +237,20 @@ def _calculate(
             if _expired(sample):
                 result.reason = "stale"
                 return result
+            if sample.used < previous.used and _gave_back(samples, index):
+                # What the window counted before the give-back is still today's
+                # consumption; the dropped amount was never consumed.
+                if previous.at < midnight <= sample.at:
+                    # The closed cycle holds nothing observed after midnight.
+                    cycle.after_midnight, cycle.after_midnight_at = previous.used, previous.at
+                closed.append(cycle)
+                cycle = _Cycle(base=sample.used, last=sample.used)
+                if sample.at >= midnight:
+                    evidence = True
+                reset = True
+                partial = True
+                reason = "reset"
+                continue
             if previous.at >= midnight:
                 evidence = True
             elif sample.at >= midnight:

@@ -429,6 +429,41 @@ def test_reading_that_dips_and_recovers_counts_net_growth(db):
     assert result.percent == 3
 
 
+def test_model_window_reset_lowering_the_weekly_total_still_counts_today(db):
+    # Replays 2026-12-07: resetting Claude's Fable window took the weekly total
+    # from 64 to 15 without moving its reset time.
+    sample(db, "2026-12-04T00:00:00+08:00", 22)
+    sample(db, "2026-12-04T13:41:00+08:00", 64)
+    sample(db, "2026-12-04T13:46:00+08:00", 15)
+    current = sample(db, NOW.isoformat(), 19)
+    result = summary(db, current)
+    assert result.status == "partial"
+    assert result.reason == "reset"
+    assert result.reset
+    assert result.percent == 46  # 42 before the give-back plus 4 after it
+    assert result.segment_percent == 4
+
+
+def test_small_unrecovered_dip_is_a_recomputed_reading_not_a_give_back(db):
+    sample(db, "2026-12-04T00:00:00+08:00", 10)
+    sample(db, "2026-12-04T10:00:00+08:00", 12)
+    sample(db, "2026-12-04T13:00:00+08:00", 11.5)
+    current = sample(db, NOW.isoformat(), 11.4)
+    result = summary(db, current)
+    assert result.status == "ok"
+    assert result.percent == pytest.approx(1.4)
+
+
+def test_large_dip_that_recovers_is_a_recomputed_reading_not_a_give_back(db):
+    sample(db, "2026-12-04T00:00:00+08:00", 10)
+    sample(db, "2026-12-04T10:00:00+08:00", 60)
+    sample(db, "2026-12-04T13:00:00+08:00", 20)
+    current = sample(db, NOW.isoformat(), 65)
+    result = summary(db, current)
+    assert result.status == "ok"
+    assert result.percent == 55
+
+
 def antigravity(db, at, used, reset):
     return sample(
         db, at, used, instance="ag", type_name="antigravity", duration=1,
