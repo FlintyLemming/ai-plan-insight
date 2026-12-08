@@ -648,15 +648,17 @@ class TestInstallScripts:
         assert "python " not in script
         assert "python3 " not in script
 
-        # Verify valid bash syntax via `bash -n`
+        # Verify valid bash syntax via `bash -n`.
+        # Feed bytes on purpose: text=True wraps stdin in a TextIOWrapper that
+        # rewrites "\n" to os.linesep (CRLF on Windows), so bash would see
+        # `usage() {\r` and fail on `$'{\r'`. The script itself is pure LF.
         proc = subprocess.run(
             ["bash", "-n"],
-            input=script,
-            text=True,
+            input=script.encode("utf-8"),
             capture_output=True,
             check=False,
         )
-        assert proc.returncode == 0, proc.stderr
+        assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
 
     def test_install_ps1_contract_and_configured_base_url(self, admin, client):
         admin.put(
@@ -678,8 +680,20 @@ class TestInstallScripts:
         assert "-Enroll" in script or "[string]$Enroll" in script
 
     def test_install_sh_end_to_end_execution_in_temp_home(self, tmp_path):
+        # This E2E runs install.sh through bash, and install.sh only supports
+        # Darwin/Linux: its detect_platform() rejects every other `uname -s`
+        # (Git Bash reports MINGW64_NT-*). CANONICAL_TARGETS ships Windows
+        # releases too, so the target check below cannot catch that — and on
+        # Windows a bare "bash" may resolve to WSL, whose 127.0.0.1 is not the
+        # mock server's loopback. Skip with the real reason instead of failing.
+        host_os = py_platform.system()
+        if host_os not in ("Darwin", "Linux"):
+            pytest.skip(
+                f"install.sh supports only Darwin/Linux; host platform is {host_os}"
+            )
+
         # Determine host Linux/macOS canonical platform
-        sys_name = py_platform.system().lower()
+        sys_name = host_os.lower()
         mach = py_platform.machine().lower()
         arch = "arm64" if mach in ("arm64", "aarch64") else "amd64"
         target = f"{sys_name}-{arch}"
@@ -769,6 +783,8 @@ class TestInstallScripts:
                 "HOME": str(fake_home),
                 "XDG_DATA_HOME": str(fake_home / ".local" / "share"),
             }
+            # Bytes in, bytes out: see the note on the `bash -n` call above —
+            # text=True would turn every "\n" into CRLF before bash reads it.
             proc = subprocess.run(
                 [
                     "bash",
@@ -783,13 +799,15 @@ class TestInstallScripts:
                     "--no-activate",
                     "--no-auto-update",
                 ],
-                input=script,
-                text=True,
+                input=script.encode("utf-8"),
                 capture_output=True,
                 env=env,
                 check=False,
             )
-            assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+            assert proc.returncode == 0, (
+                f"stdout:\n{proc.stdout.decode('utf-8', 'replace')}\n"
+                f"stderr:\n{proc.stderr.decode('utf-8', 'replace')}"
+            )
 
             data_dir = fake_home / ".local" / "share" / "ai-usage-reporter"
             assert (data_dir / "current").is_symlink()
