@@ -120,10 +120,10 @@
     --rounded-lg: 12px;
     --rounded-pill: 9999px;
     --gutter: 16px;
-    /* Width of the shared page column (nav, header, content): one fixed
-       1200px content column site-wide, so every block on every page shares
-       the same left AND right edge. */
-    --shell-max: calc(1200px + 2 * var(--gutter));
+    /* Width of the shared page column (nav, header, content): one unified
+       1528px content column site-wide (4 × 364px cards + 3 × 24px gaps), so
+       every block on every page shares the same left AND right edge. */
+    --shell-max: calc(1528px + 2 * var(--gutter));
   }
   /* Dark theme — warm charcoal rather than slate, so it reads as the same
      cream system at night: hairlines and ink only, cards a step lighter than

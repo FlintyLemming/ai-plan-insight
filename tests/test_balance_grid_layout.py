@@ -4,7 +4,7 @@ from pathlib import Path
 INDEX_HTML = Path(__file__).resolve().parents[1] / "ai_plan_insight" / "index.html"
 ADMIN_HTML = Path(__file__).resolve().parents[1] / "ai_plan_insight" / "admin.html"
 
-SHELL_MAX = "--shell-max: calc(1200px + 2 * var(--gutter));"
+SHELL_MAX = "--shell-max: calc(1528px + 2 * var(--gutter));"
 SHELL_MAX_CONSUMED = "max-width: var(--shell-max);"
 
 
@@ -34,7 +34,7 @@ def test_balance_grid_fills_the_page_column_without_narrow_overflow():
     assert "minmax(280px, 1fr)" not in base_grid
 
 
-def test_page_column_is_a_fixed_1200px_on_both_pages():
+def test_page_column_is_a_fixed_1528px_on_both_pages():
     index_html = INDEX_HTML.read_text(encoding="utf-8")
     admin_html = ADMIN_HTML.read_text(encoding="utf-8")
 
@@ -54,8 +54,10 @@ def test_page_column_is_a_fixed_1200px_on_both_pages():
     for html in (index_html, admin_html):
         shell_block = html.split("  .shell {", 1)[1].split("}", 1)[0]
         assert SHELL_MAX_CONSUMED in shell_block
-    # Second line of defence: none of the old snapped-column values may return.
+    # Second line of defence: none of the old snapped-column or narrower values may return.
     assert "--shell-max: 100%" not in index_html
+    assert "--shell-max: calc(1200px" not in index_html
+    assert "--shell-max: calc(1200px" not in admin_html
     assert "--shell-max: calc(2 * 364px" not in index_html
     assert "--shell-max: calc(3 * 364px" not in index_html
     assert "--shell-max: calc(4 * 364px" not in index_html

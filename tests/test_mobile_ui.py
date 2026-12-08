@@ -287,7 +287,7 @@ def test_mobile_ui():
         page_d.goto(URL, wait_until="networkidle")
         wait_for_balance_cards(page_d)
         # Desktop must not reintroduce the right-hand gutter: the cards have to
-        # fill the 1200px column exactly.
+        # fill the page column exactly.
         if cards_fit_inside_grid(page_d, "1280px", require_right_flush=True):
             passed += 1
         else:
