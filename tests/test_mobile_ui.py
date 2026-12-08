@@ -9,6 +9,89 @@ URL = "http://127.0.0.1:8765/"
 SCREENSHOT_DIR = Path(__file__).parent / "screenshots"
 SCREENSHOT_DIR.mkdir(exist_ok=True)
 
+# Sub-pixel rounding slack when comparing boxes.
+GEOMETRY_TOLERANCE_PX = 1.0
+
+# `body { overflow-x: hidden }` clips anything that spills out of the page
+# column, so documentElement.scrollWidth stays equal to clientWidth even when a
+# card hangs 8px outside its grid. Measure the boxes instead of the document.
+CARD_GEOMETRY_JS = """
+() => {
+  const grid = document.querySelector('#grid');
+  if (!grid) return { grid: null, cards: 0, spills: [] };
+  const g = grid.getBoundingClientRect();
+  const cards = Array.from(grid.querySelectorAll('.card'))
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0);
+  const spills = cards
+    .map((r) => ({
+      left: r.left,
+      right: r.right,
+      spillLeft: g.left - r.left,
+      spillRight: r.right - g.right,
+    }))
+    .filter((s) => s.spillLeft > __TOLERANCE__ || s.spillRight > __TOLERANCE__);
+  const maxCardRight = cards.reduce((m, r) => Math.max(m, r.right), -Infinity);
+  return {
+    grid: { left: g.left, right: g.right, width: g.width },
+    cards: cards.length,
+    spills,
+    rightGap: cards.length > 0 ? g.right - maxCardRight : null,
+  };
+}
+"""
+
+
+def cards_fit_inside_grid(page, label, *, require_right_flush=False):
+    """Every visible .card must sit between the .grid's left and right edge."""
+    report = page.evaluate(
+        CARD_GEOMETRY_JS.replace("__TOLERANCE__", str(GEOMETRY_TOLERANCE_PX))
+    )
+    grid = report["grid"]
+    if grid is None or report["cards"] == 0:
+        # Never pass silently: with no card on screen there is nothing measured.
+        print(f"    ✗ FAIL: {label}: no visible .card inside #grid — nothing measured")
+        return False
+
+    print(
+        f"    {label}: grid x=[{grid['left']:.1f}, {grid['right']:.1f}] "
+        f"({grid['width']:.1f}px), {report['cards']} visible card(s), "
+        f"rightGap={report['rightGap']:.1f}px"
+    )
+    if report["spills"]:
+        for s in report["spills"]:
+            print(
+                f"    card x=[{s['left']:.1f}, {s['right']:.1f}] escapes the grid: "
+                f"left +{s['spillLeft']:.1f}px, right +{s['spillRight']:.1f}px"
+            )
+        print(f"    ✗ FAIL: {label}: {len(report['spills'])} card(s) overflow the grid")
+        return False
+    if require_right_flush and report["rightGap"] > GEOMETRY_TOLERANCE_PX:
+        print(
+            f"    ✗ FAIL: {label}: cards leave a {report['rightGap']:.1f}px "
+            f"right-hand gutter inside the grid"
+        )
+        return False
+
+    print(f"    ✓ PASS: {label}: every card stays inside the grid")
+    return True
+
+
+def wait_for_balance_cards(page):
+    """Wait until at least one balance card is visible inside #grid."""
+    try:
+        page.wait_for_selector("#grid .card", state="visible", timeout=5000)
+    except Exception as e:
+        # Report through cards_fit_inside_grid instead of crashing the run.
+        print(f"    ⚠ WARN: no .card appeared on 订阅余额: {e}")
+
+
+def switch_to_balance_tab(page):
+    """Balance cards only exist on 订阅余额; #grid is display:none elsewhere."""
+    page.locator('.tab[data-tab="balance"]').click()
+    wait_for_balance_cards(page)
+
+
 
 def test_mobile_ui():
     passed = 0
@@ -27,7 +110,21 @@ def test_mobile_ui():
 
         print("==> Navigating to page and switching to 模型用量 tab...")
         page.goto(URL, wait_until="networkidle")
+        wait_for_balance_cards(page)
         page.screenshot(path=str(SCREENSHOT_DIR / "01-balance-tab-mobile.png"), full_page=True)
+
+        # ---- Test 1: Balance cards stay inside their grid (390px) ----
+        print("==> Test 1: Checking balance cards against the grid box...")
+        if cards_fit_inside_grid(page, "390px"):
+            passed += 1
+        else:
+            failed += 1
+        # Informational only — see CARD_GEOMETRY_JS: body clips the overflow, so
+        # these numbers cannot detect a card spilling out of the page column.
+        scroll_width = page.evaluate("() => document.documentElement.scrollWidth")
+        client_width = page.evaluate("() => document.documentElement.clientWidth")
+        body_overflow = page.evaluate("() => getComputedStyle(document.body).overflowX")
+        print(f"    (info) scrollWidth={scroll_width}, clientWidth={client_width}, body overflow-x={body_overflow}")
 
         # Click "模型用量" tab
         usage_tab = page.locator('.tab[data-tab="usage"]')
@@ -35,19 +132,6 @@ def test_mobile_ui():
         usage_tab.click()
         page.wait_for_timeout(1500)  # wait for chart render
         page.screenshot(path=str(SCREENSHOT_DIR / "02-usage-tab-mobile.png"), full_page=True)
-
-        # ---- Test 1: No horizontal overflow on the body/page ----
-        print("==> Test 1: Checking for horizontal page overflow...")
-        scroll_width = page.evaluate("() => document.documentElement.scrollWidth")
-        client_width = page.evaluate("() => document.documentElement.clientWidth")
-        body_overflow = page.evaluate("() => getComputedStyle(document.body).overflowX")
-        print(f"    scrollWidth={scroll_width}, clientWidth={client_width}, body overflow-x={body_overflow}")
-        if scroll_width <= client_width + 2:  # 2px tolerance
-            print("    ✓ PASS: No horizontal page overflow")
-            passed += 1
-        else:
-            print(f"    ✗ FAIL: Page overflows horizontally (scrollWidth={scroll_width} > clientWidth={client_width})")
-            failed += 1
 
         # ---- Test 2: Mobile table hides token-breakdown columns ----
         print("==> Test 2: Checking mobile table hides breakdown columns...")
@@ -178,30 +262,36 @@ def test_mobile_ui():
             print("    ✗ FAIL: pagination not found")
             failed += 1
 
-        # ---- Test 7: Grid min-width lowered (card fits) ----
-        print("==> Test 7: Checking grid minimum column width...")
-        grid = page.locator("#grid")  # grid is hidden on usage tab, so check via CSS
+        # ---- Test 7: Balance cards still fit at 360px (small phone) ----
+        print("==> Test 7: Checking balance cards at 360px (small phone)...")
         grid_template = page.evaluate("() => getComputedStyle(document.querySelector('.grid')).gridTemplateColumns")
         print(f"    grid template columns: {grid_template}")
-        # Just verify page renders at 390px (common phone width)
         page.set_viewport_size({"width": 360, "height": 800})  # even smaller phone
         page.wait_for_timeout(500)
         sw_360 = page.evaluate("() => document.documentElement.scrollWidth")
         cw_360 = page.evaluate("() => document.documentElement.clientWidth")
-        print(f"    At 360px width: scrollWidth={sw_360}, clientWidth={cw_360}")
-        page.screenshot(path=str(SCREENSHOT_DIR / "06-usage-360px.png"), full_page=True)
-        if sw_360 <= cw_360 + 2:
-            print("    ✓ PASS: No overflow at 360px (small phone)")
+        print(f"    (info) At 360px width: scrollWidth={sw_360}, clientWidth={cw_360}")
+        switch_to_balance_tab(page)
+        if cards_fit_inside_grid(page, "360px"):
             passed += 1
         else:
-            print(f"    ✗ FAIL: Overflow at 360px (diff={sw_360 - cw_360}px)")
             failed += 1
+        page.locator('.tab[data-tab="usage"]').click()
+        page.wait_for_timeout(500)
+        page.screenshot(path=str(SCREENSHOT_DIR / "06-usage-360px.png"), full_page=True)
 
         # Test on a desktop-size viewport too for comparison
         print("==> Bonus: Desktop viewport sanity check (1280px)...")
         context_desktop = browser.new_context(viewport={"width": 1280, "height": 800})
         page_d = context_desktop.new_page()
         page_d.goto(URL, wait_until="networkidle")
+        wait_for_balance_cards(page_d)
+        # Desktop must not reintroduce the right-hand gutter: the cards have to
+        # fill the 1200px column exactly.
+        if cards_fit_inside_grid(page_d, "1280px", require_right_flush=True):
+            passed += 1
+        else:
+            failed += 1
         page_d.locator('.tab[data-tab="usage"]').click()
         page_d.wait_for_timeout(1500)
         # On desktop, first column should NOT be sticky
@@ -221,16 +311,10 @@ def test_mobile_ui():
         else:
             print(f"    ⚠ INFO: Desktop column position is {td_pos_d} (may be ok if table still fits)")
             passed += 1
-        # On desktop the table shouldn't have min-width forcing scroll
+        # On desktop the table shouldn't have min-width forcing scroll.
         sw_d = page_d.evaluate("() => document.documentElement.scrollWidth")
         cw_d = page_d.evaluate("() => document.documentElement.clientWidth")
-        print(f"    desktop scrollWidth={sw_d}, clientWidth={cw_d}")
-        if sw_d <= cw_d + 2:
-            print("    ✓ PASS: No horizontal overflow on desktop")
-            passed += 1
-        else:
-            print(f"    ✗ FAIL: Horizontal overflow on desktop")
-            failed += 1
+        print(f"    (info) desktop scrollWidth={sw_d}, clientWidth={cw_d}")
         context_desktop.close()
 
         browser.close()

@@ -290,6 +290,5 @@ def test_preserves_six_pixel_theme_bar_and_no_minimum_stripe_width():
     assert "min-width" not in stripe
     assert "right: 0" in stripe
     assert "repeating-linear-gradient" in stripe
-    assert "--balance-card-width: 364px" in source
     assert "limit-pace" not in source
     assert "daily-quota-popover" not in source

@@ -120,10 +120,10 @@
     --rounded-lg: 12px;
     --rounded-pill: 9999px;
     --gutter: 16px;
-    /* Width of the shared page column (nav, header, content). Wide screens
-       snap it to whole 364px balance-card columns further down, so every
-       block on the page shares the card grid's left AND right edge. */
-    --shell-max: 100%;
+    /* Width of the shared page column (nav, header, content): one fixed
+       1200px content column site-wide, so every block on every page shares
+       the same left AND right edge. */
+    --shell-max: calc(1200px + 2 * var(--gutter));
   }
   /* Dark theme — warm charcoal rather than slate, so it reads as the same
      cream system at night: hairlines and ink only, cards a step lighter than
@@ -355,7 +355,12 @@
     padding: 2rem 0;
   }
 
-  /* ---- Balance grid ---- */
+  /* ---- Balance grid ----
+     Cards share the page column's width: from 388px up they split it into
+     equal tracks (auto-fit + 1fr), so the grid's left AND right edge line up
+     with the nav, footer and usage panels. The min() keeps the track from
+     ever exceeding the column, so narrow viewports stay a single column
+     instead of overflowing. */
   .grid {
     --balance-card-width: 364px;
     --balance-grid-gap: 1rem;
@@ -363,11 +368,12 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--balance-grid-gap);
     width: 100%;
-    max-width: calc(4 * var(--balance-card-width) + 3 * var(--balance-grid-gap));
-    justify-content: start;
   }
   @media (min-width: 388px) {
-    .grid { grid-template-columns: repeat(auto-fit, var(--balance-card-width)); }
+    .grid {
+      grid-template-columns:
+        repeat(auto-fit, minmax(min(var(--balance-card-width), 100%), 1fr));
+    }
   }
   .card {
     background: var(--surface-card);
@@ -394,16 +400,6 @@
     .page-lede { font-size: 16px; margin-top: 14px; }
     .grid { --balance-grid-gap: 1.5rem; }
     .card { padding: 24px; }
-  }
-  /* Snap the page column to whole card columns (364px cards, 24px gaps). */
-  @media (min-width: 800px) {
-    :root { --shell-max: calc(2 * 364px + 24px + 2 * var(--gutter)); }
-  }
-  @media (min-width: 1188px) {
-    :root { --shell-max: calc(3 * 364px + 2 * 24px + 2 * var(--gutter)); }
-  }
-  @media (min-width: 1576px) {
-    :root { --shell-max: calc(4 * 364px + 3 * 24px + 2 * var(--gutter)); }
   }
   .card-header {
     display: flex;
