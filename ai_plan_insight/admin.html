@@ -764,7 +764,20 @@
   }
   .prices-more-btn:hover { color: var(--ink); background: var(--surface-card); border-color: var(--hairline-strong); }
   tr.row-hidden td { color: var(--muted); }
-  tr.row-hidden td.mono { color: var(--muted); }
+  tr.row-hidden td.mono, tr.row-hidden .mono, tr.row-hidden .inst-label { color: var(--muted); }
+  .usage-sources-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--hairline-soft);
+    background: var(--canvas-soft);
+    font-size: 13px;
+    color: var(--body);
+  }
+  .usage-sources-notice strong { color: var(--ink); font-weight: 500; }
   tr.row-dirty td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
   .pending-clear-note { font-size: 12px; color: var(--muted); margin-right: 4px; }
 
@@ -1179,6 +1192,7 @@
     .price-toolbar { padding: 12px 24px; flex-wrap: nowrap; }
     .price-search-wrap { flex: 0 1 230px; }
     .prices-more-bar { padding: 8px 24px; }
+    .usage-sources-notice { padding: 10px 24px; }
     th:first-child, td:first-child { padding-left: 24px; }
     th:last-child, td:last-child { padding-right: 24px; }
     tr.source-detail-row td { padding: 16px 24px 18px; }
@@ -1356,8 +1370,14 @@
             <div class="panel-collapse" id="usage-sources-content" hidden>
               <div class="panel-intro">
                 <p class="section-desc">
-                  通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型。
+                  通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型；不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。
                 </p>
+              </div>
+              <div class="price-toolbar" id="usage-sources-toolbar" style="display:none;">
+                <div class="range-pill-group" role="tablist" aria-label="用量上报机器筛选">
+                  <button type="button" class="range-pill active" role="tab" aria-selected="true" data-source-filter="active">使用中 <span class="pill-count" data-source-filter-count="active">0</span></button>
+                  <button type="button" class="range-pill" role="tab" aria-selected="false" data-source-filter="hidden">已隐藏 <span class="pill-count" data-source-filter-count="hidden">0</span></button>
+                </div>
               </div>
               <div class="table-scroll">
                 <table id="usage-sources-table">
@@ -1376,9 +1396,11 @@
                   <tbody id="usage-sources-body"></tbody>
                 </table>
               </div>
+              <p class="muted panel-empty" id="usage-sources-filter-empty" style="display:none;"></p>
               <p class="muted panel-empty" id="usage-sources-empty" style="display:none;">
                 还没有收到任何机器的用量上报。点右上角「安装新设备」生成一键安装命令，或配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code>。
               </p>
+              <div class="usage-sources-notice" id="usage-sources-notice" style="display:none;"></div>
               <p class="error panel-empty" id="usage-sources-error" style="display:none;"></p>
 
               <div class="subpanel" id="agent-release-settings">
@@ -2278,6 +2300,7 @@ document.getElementById('modal-mode').addEventListener('change', renderCredentia
 let USAGE_SOURCES = [];
 let USAGE_SOURCES_LOADED = false;
 let USAGE_STALE_HOURS = 24;
+let USAGE_SOURCE_FILTER = 'active';
 let EXPANDED_USAGE_SOURCES = new Set();
 
 let AGENT_SETTINGS = null;
@@ -2371,6 +2394,21 @@ function silentDaysSince(iso) {
   return Math.max(1, Math.floor((Date.now() - d.getTime()) / 86400000));
 }
 
+function clearUsageSourcesNotice() {
+  const el = document.getElementById('usage-sources-notice');
+  if (el) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+  }
+}
+
+function showUsageSourcesNotice(html) {
+  const el = document.getElementById('usage-sources-notice');
+  if (!el) return;
+  el.innerHTML = html;
+  el.style.display = 'flex';
+}
+
 function updateUsageSourcesSummary(loadError) {
   const summary = document.getElementById('summary-usage-sources');
   const badge = document.getElementById('nav-badge-usage-sources');
@@ -2380,21 +2418,27 @@ function updateUsageSourcesSummary(loadError) {
     return;
   }
   const total = USAGE_SOURCES.length;
-  const online = USAGE_SOURCES.filter(s => !s.is_stale).length;
-  const staleActive = USAGE_SOURCES.filter(s => s.is_stale && !s.stale_dismissed).length;
-  const staleDismissed = USAGE_SOURCES.filter(s => s.is_stale && s.stale_dismissed).length;
-  const authFailed = USAGE_SOURCES.filter(s => s.last_auth_at && !s.auth_valid).length;
+  const activeSources = USAGE_SOURCES.filter(s => !s.hidden);
+  const activeTotal = activeSources.length;
+  const hiddenCount = total - activeTotal;
+  const online = activeSources.filter(s => !s.is_stale).length;
+  const staleActive = activeSources.filter(s => s.is_stale && !s.stale_dismissed).length;
+  const staleDismissed = activeSources.filter(s => s.is_stale && s.stale_dismissed).length;
+  const authFailed = activeSources.filter(s => s.last_auth_at && !s.auth_valid).length;
   const latestAgentVer = getResolvedAgentVersion();
   const outdatedCount = latestAgentVer
-    ? USAGE_SOURCES.filter(s => s.agent_version && isVersionOutdated(s.agent_version, latestAgentVer)).length
+    ? activeSources.filter(s => s.agent_version && isVersionOutdated(s.agent_version, latestAgentVer)).length
     : 0;
 
   if (summary) {
     if (!total) {
       summary.textContent = '暂无上报机器';
+    } else if (!activeTotal) {
+      summary.textContent = `0 台使用中 · ${hiddenCount} 台已隐藏`;
     } else {
       const parts = [`${online} 台正常`];
       if (staleDismissed) parts.push(`${staleDismissed} 台已静默`);
+      if (hiddenCount) parts.push(`${hiddenCount} 台已隐藏`);
       let html = esc(parts.join(' · '));
       if (outdatedCount) html += ` <span class="summary-pill">${outdatedCount} 台可更新</span>`;
       if (staleActive) html += ` <span class="summary-pill warn">${staleActive} 台离线</span>`;
@@ -2412,12 +2456,14 @@ function updateUsageSourcesSummary(loadError) {
       badge.classList.add('is-warn');
       badge.textContent = `${staleActive}`;
       badge.title = `${staleActive} 台机器超过 ${USAGE_STALE_HOURS} 小时未上报`;
-    } else if (total > 0) {
-      badge.textContent = `${total}`;
-      badge.title = `共 ${total} 台上报机器`;
+    } else if (activeTotal > 0) {
+      badge.textContent = `${activeTotal}`;
+      badge.title = hiddenCount
+        ? `使用中 ${activeTotal} 台（另 ${hiddenCount} 台已隐藏）`
+        : `共 ${activeTotal} 台上报机器`;
     } else {
       badge.textContent = '';
-      badge.title = '';
+      badge.title = hiddenCount ? `${hiddenCount} 台已隐藏` : '';
     }
   }
 }
@@ -2441,8 +2487,11 @@ async function loadUsageSources() {
   } catch (e) {
     USAGE_SOURCES = [];
     USAGE_SOURCES_LOADED = false;
+    document.getElementById('usage-sources-toolbar').style.display = 'none';
     document.getElementById('usage-sources-table').style.display = 'none';
+    document.getElementById('usage-sources-filter-empty').style.display = 'none';
     document.getElementById('usage-sources-empty').style.display = 'none';
+    clearUsageSourcesNotice();
     if (errEl) {
       errEl.textContent = `加载上报机器失败：${e.message}`;
       errEl.style.display = 'block';
@@ -2463,6 +2512,9 @@ function renderUsageSourceDetailRow(s) {
   const dismissDetail = s.stale_dismissed_at
     ? `已静默（${formatDateTime(s.stale_dismissed_at)}）`
     : '未静默';
+  const visibilityDetail = s.hidden
+    ? `已隐藏（${formatDateTime(s.hidden_at)}）`
+    : '正常显示';
   const latestAgentVer = getResolvedAgentVersion();
   const latestTokscaleVer = getResolvedTokscaleVersion();
   const agentOutdated = isVersionOutdated(s.agent_version, latestAgentVer);
@@ -2550,6 +2602,10 @@ function renderUsageSourceDetailRow(s) {
             <span class="source-meta-key">离线告警状态</span>
             <span class="source-meta-val">${esc(dismissDetail)}</span>
           </div>
+          <div class="source-meta-item">
+            <span class="source-meta-key">显示状态</span>
+            <span class="source-meta-val">${esc(visibilityDetail)}</span>
+          </div>
         </div>
         <div class="source-top-models">
           <span class="source-top-models-label">常用模型（累计 Top ${Math.max(s.top_models ? s.top_models.length : 0, 5)}）：</span>
@@ -2561,26 +2617,65 @@ function renderUsageSourceDetailRow(s) {
 }
 
 function renderUsageSources() {
+  const toolbar = document.getElementById('usage-sources-toolbar');
   const table = document.getElementById('usage-sources-table');
   const body = document.getElementById('usage-sources-body');
   const empty = document.getElementById('usage-sources-empty');
+  const filterEmpty = document.getElementById('usage-sources-filter-empty');
+
+  const activeSources = USAGE_SOURCES.filter(s => !s.hidden);
+  const hiddenSources = USAGE_SOURCES.filter(s => s.hidden);
+
+  if (hiddenSources.length === 0) {
+    USAGE_SOURCE_FILTER = 'active';
+    if (toolbar) toolbar.style.display = 'none';
+  } else if (toolbar) {
+    toolbar.style.display = 'flex';
+    const activeCountEl = toolbar.querySelector('[data-source-filter-count="active"]');
+    const hiddenCountEl = toolbar.querySelector('[data-source-filter-count="hidden"]');
+    if (activeCountEl) activeCountEl.textContent = String(activeSources.length);
+    if (hiddenCountEl) hiddenCountEl.textContent = String(hiddenSources.length);
+    toolbar.querySelectorAll('[data-source-filter]').forEach(btn => {
+      const selected = btn.dataset.sourceFilter === USAGE_SOURCE_FILTER;
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+    });
+  }
+
   if (!USAGE_SOURCES.length) {
     body.innerHTML = '';
     table.style.display = 'none';
+    if (filterEmpty) filterEmpty.style.display = 'none';
     empty.style.display = 'block';
     return;
   }
   empty.style.display = 'none';
+
+  const visibleSources = USAGE_SOURCE_FILTER === 'hidden' ? hiddenSources : activeSources;
+  if (!visibleSources.length) {
+    body.innerHTML = '';
+    table.style.display = 'none';
+    if (filterEmpty) {
+      filterEmpty.textContent = USAGE_SOURCE_FILTER === 'hidden'
+        ? '没有已隐藏的设备。'
+        : '所有设备均已隐藏，可切换到「已隐藏」查看或恢复。';
+      filterEmpty.style.display = 'block';
+    }
+    return;
+  }
+  if (filterEmpty) filterEmpty.style.display = 'none';
   table.style.display = 'table';
 
   const latestAgentVer = getResolvedAgentVersion();
   const latestTokscaleVer = getResolvedTokscaleVersion();
 
-  body.innerHTML = USAGE_SOURCES.map(s => {
+  body.innerHTML = visibleSources.map(s => {
     const expanded = EXPANDED_USAGE_SOURCES.has(s.source_id);
     const displayName = s.label || s.source_id;
     const idSub = s.last_ip ? `${s.source_id} · ${s.last_ip}` : s.source_id;
-    const rowClass = (s.is_stale && !s.stale_dismissed) ? 'row-warn' : '';
+    const rowClass = s.hidden
+      ? 'row-hidden'
+      : ((s.is_stale && !s.stale_dismissed) ? 'row-warn' : '');
 
     const agentOutdated = isVersionOutdated(s.agent_version, latestAgentVer);
     const tokscaleOutdated = isVersionOutdated(s.tokscale_version, latestTokscaleVer);
@@ -2589,12 +2684,12 @@ function renderUsageSources() {
       versionHtml = '<span class="muted" title="旧版 Agent 未上报版本或平台信息">未上报</span>';
     } else {
       const topHtml = s.agent_version
-        ? `<div class="version-cell-top"><span class="mono ${agentOutdated ? 'version-outdated' : ''}">${esc(formatVersion(s.agent_version))}</span>${agentOutdated ? `<span class="version-pill warn" title="最新版本：${esc(formatVersion(latestAgentVer))}">可更新</span>` : ''}</div>`
+        ? `<div class="version-cell-top"><span class="mono ${(!s.hidden && agentOutdated) ? 'version-outdated' : ''}">${esc(formatVersion(s.agent_version))}</span>${(!s.hidden && agentOutdated) ? `<span class="version-pill warn" title="最新版本：${esc(formatVersion(latestAgentVer))}">可更新</span>` : ''}</div>`
         : '<div class="muted">Agent 未知</div>';
       const subParts = [];
       if (s.tokscale_version) {
         const tsText = `tokscale ${formatVersion(s.tokscale_version)}`;
-        subParts.push(tokscaleOutdated
+        subParts.push((!s.hidden && tokscaleOutdated)
           ? `<span class="version-outdated" title="最新 tokscale：${esc(formatVersion(latestTokscaleVer))}">${esc(tsText)}</span>`
           : esc(tsText));
       }
@@ -2606,7 +2701,9 @@ function renderUsageSources() {
     }
 
     let statusHtml;
-    if (!s.is_stale) {
+    if (s.hidden) {
+      statusHtml = `<span class="status-dot" title="已于 ${esc(formatDateTime(s.hidden_at))} 隐藏">已隐藏</span>`;
+    } else if (!s.is_stale) {
       statusHtml = '<span class="status-dot on">正常</span>';
     } else if (s.stale_dismissed) {
       statusHtml = `<span class="status-dot" title="已于 ${esc(formatDateTime(s.stale_dismissed_at))} 静默">离线（已静默）</span>`;
@@ -2629,11 +2726,16 @@ function renderUsageSources() {
          <div class="inst-id">${s.active_days} 天 · ${s.model_count} 个模型</div>`
       : '<span class="muted">暂无用量数据</span>';
 
-    const alertAction = s.stale_dismissed
-      ? `<button type="button" class="link" data-source-restore="${esc(s.source_id)}">恢复告警</button>`
-      : (s.is_stale
-        ? `<button type="button" class="link subtle" data-source-dismiss="${esc(s.source_id)}">静默告警</button>`
-        : '');
+    const alertAction = s.hidden
+      ? ''
+      : (s.stale_dismissed
+        ? `<button type="button" class="link" data-source-restore="${esc(s.source_id)}">恢复告警</button>`
+        : (s.is_stale
+          ? `<button type="button" class="link subtle" data-source-dismiss="${esc(s.source_id)}">静默告警</button>`
+          : ''));
+    const hideAction = s.hidden
+      ? `<button type="button" class="link" data-source-unhide="${esc(s.source_id)}">取消隐藏</button>`
+      : `<button type="button" class="link subtle" data-source-hide="${esc(s.source_id)}">隐藏</button>`;
 
     const mainRow = `<tr class="${rowClass}" data-usage-source="${esc(s.source_id)}">
       <td>
@@ -2655,6 +2757,7 @@ function renderUsageSources() {
       <td class="actions"><div class="row">
         <button type="button" class="link" data-source-detail="${esc(s.source_id)}">${expanded ? '收起' : '详情'}</button>
         ${alertAction}
+        ${hideAction}
       </div></td>
     </tr>`;
     return expanded ? mainRow + renderUsageSourceDetailRow(s) : mainRow;
@@ -2674,11 +2777,59 @@ function renderUsageSources() {
   body.querySelectorAll('[data-source-restore]').forEach(btn => {
     btn.addEventListener('click', () => restoreUsageSourceStale(btn.dataset.sourceRestore, btn));
   });
+  body.querySelectorAll('[data-source-hide]').forEach(btn => {
+    btn.addEventListener('click', () => setUsageSourceHidden(btn.dataset.sourceHide, true, btn));
+  });
+  body.querySelectorAll('[data-source-unhide]').forEach(btn => {
+    btn.addEventListener('click', () => setUsageSourceHidden(btn.dataset.sourceUnhide, false, btn));
+  });
+}
+
+async function setUsageSourceHidden(sourceId, hidden, btn) {
+  const errEl = document.getElementById('usage-sources-error');
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  if (btn) btn.disabled = true;
+  const target = USAGE_SOURCES.find(s => s.source_id === sourceId);
+  const displayName = (target && target.label) || sourceId;
+  try {
+    const actionPath = hidden ? '/hide' : '/unhide';
+    await api(`/api/admin/usage-sources/${encodeURIComponent(sourceId)}${actionPath}`, {
+      method: 'POST',
+    });
+    EXPANDED_USAGE_SOURCES.delete(sourceId);
+    await loadUsageSources();
+    if (hidden) {
+      showUsageSourcesNotice(
+        `<span>已隐藏 <strong>${esc(displayName)}</strong>（历史用量数据不受影响，若再次上报会自动恢复显示）</span>`
+        + `<button type="button" class="link" id="usage-source-undo-hide-btn">撤销</button>`
+      );
+      const undoBtn = document.getElementById('usage-source-undo-hide-btn');
+      if (undoBtn) {
+        undoBtn.addEventListener('click', () => setUsageSourceHidden(sourceId, false, undoBtn));
+      }
+    } else {
+      showUsageSourcesNotice(
+        `<span>已恢复显示 <strong>${esc(displayName)}</strong></span>`
+        + `<button type="button" class="link subtle" id="usage-source-notice-close-btn">关闭</button>`
+      );
+      const closeBtn = document.getElementById('usage-source-notice-close-btn');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', clearUsageSourcesNotice);
+      }
+    }
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    if (errEl) {
+      errEl.textContent = `${hidden ? '隐藏设备' : '取消隐藏'}失败：${e.message}`;
+      errEl.style.display = 'block';
+    }
+  }
 }
 
 async function dismissUsageSourceStale(sourceId, btn) {
   const errEl = document.getElementById('usage-sources-error');
   if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  clearUsageSourcesNotice();
   if (btn) btn.disabled = true;
   try {
     await api(`/api/admin/usage-sources/${encodeURIComponent(sourceId)}/dismiss-stale`, {
@@ -2697,6 +2848,7 @@ async function dismissUsageSourceStale(sourceId, btn) {
 async function restoreUsageSourceStale(sourceId, btn) {
   const errEl = document.getElementById('usage-sources-error');
   if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  clearUsageSourcesNotice();
   if (btn) btn.disabled = true;
   try {
     await api(`/api/admin/usage-sources/${encodeURIComponent(sourceId)}/restore-stale`, {
@@ -3742,8 +3894,19 @@ async function doImport() {
 }
 
 document.getElementById('usage-sources-refresh-btn').addEventListener('click', () => {
+  clearUsageSourcesNotice();
   loadUsageSources();
   loadAgentSettings();
+});
+document.querySelectorAll('[data-source-filter]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.sourceFilter;
+    if (next !== 'active' && next !== 'hidden') return;
+    if (USAGE_SOURCE_FILTER === next) return;
+    USAGE_SOURCE_FILTER = next;
+    clearUsageSourcesNotice();
+    renderUsageSources();
+  });
 });
 document.getElementById('agent-install-btn').addEventListener('click', openInstallDeviceModal);
 document.getElementById('install-device-close-x').addEventListener('click', closeInstallDeviceModal);

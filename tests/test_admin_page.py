@@ -137,6 +137,21 @@ class TestUsageSourcesSection:
         assert "loadUsageSources()" in h
         assert 'id="usage-sources-refresh-btn"' in h
 
+    def test_hide_filter_controls_and_endpoints(self):
+        h = read_admin()
+        assert 'id="usage-sources-toolbar"' in h
+        assert 'data-source-filter="active"' in h
+        assert 'data-source-filter="hidden"' in h
+        assert 'id="usage-sources-filter-empty"' in h
+        assert 'id="usage-sources-notice"' in h
+        assert "data-source-hide" in h
+        assert "data-source-unhide" in h
+        assert "/hide" in h
+        assert "/unhide" in h
+        assert "setUsageSourceHidden" in h
+        assert "取消隐藏" in h
+        assert "所有设备均已隐藏" in h
+
 
 class TestAliasesSection:
     def test_editor_present(self):
