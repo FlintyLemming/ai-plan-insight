@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS source (
     auth_valid         INTEGER NOT NULL DEFAULT 0,
     last_auth_at       TEXT,
     stale_dismissed_at TEXT,
+    hidden_at          TEXT,
     last_ip            TEXT,
     agent_version      TEXT,
     tokscale_version   TEXT,
@@ -53,11 +54,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
     Also back-fills columns added after the initial schema: `source.frozen_before`,
     `source.auth_valid`, `source.last_auth_at`, `source.stale_dismissed_at`,
-    `source.last_ip`, `source.agent_version`, `source.tokscale_version`,
-    `source.agent_platform`, and the three token-breakdown columns on `usage_point`
-    (cache_read_tokens, cache_write_tokens, reasoning_tokens). Each is added
-    via ALTER TABLE only if absent, so existing databases upgrade in place
-    without a manual migration.
+    `source.hidden_at`, `source.last_ip`, `source.agent_version`,
+    `source.tokscale_version`, `source.agent_platform`, and the three
+    token-breakdown columns on `usage_point` (cache_read_tokens,
+    cache_write_tokens, reasoning_tokens). Each is added via ALTER TABLE only
+    if absent, so existing databases upgrade in place without a manual migration.
     """
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(_CREATE_USAGE_POINT)
@@ -71,6 +72,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE source ADD COLUMN last_auth_at TEXT")
     if "stale_dismissed_at" not in cols:
         conn.execute("ALTER TABLE source ADD COLUMN stale_dismissed_at TEXT")
+    if "hidden_at" not in cols:
+        conn.execute("ALTER TABLE source ADD COLUMN hidden_at TEXT")
     if "last_ip" not in cols:
         conn.execute("ALTER TABLE source ADD COLUMN last_ip TEXT")
     if "agent_version" not in cols:
@@ -182,8 +185,8 @@ def upsert_points(
     clean_agent_version = (agent_version or "").strip()[:64] or None
     clean_tokscale_version = (tokscale_version or "").strip()[:64] or None
     clean_agent_platform = (agent_platform or "").strip()[:64] or None
-    # A fresh report also re-arms the stale alert: any dismissal only holds
-    # until the device comes back, so the next outage alerts again.
+    # A fresh report also re-arms the stale alert and auto-unhides a retired
+    # device if it unexpectedly starts reporting again.
     conn.execute(
         "INSERT INTO source "
         "(source_id, label, last_seen, frozen_before, last_ip, "
@@ -197,7 +200,8 @@ def upsert_points(
         "agent_version=COALESCE(excluded.agent_version, source.agent_version), "
         "tokscale_version=COALESCE(excluded.tokscale_version, source.tokscale_version), "
         "agent_platform=COALESCE(excluded.agent_platform, source.agent_platform), "
-        "stale_dismissed_at=NULL",
+        "stale_dismissed_at=NULL, "
+        "hidden_at=NULL",
         (
             source_id,
             source_label,
@@ -376,7 +380,7 @@ def get_stale_sources(
     ref = now or datetime.now(UTC8)
     rows = conn.execute(
         "SELECT source_id, label, last_seen FROM source "
-        "WHERE last_seen IS NOT NULL AND stale_dismissed_at IS NULL "
+        "WHERE last_seen IS NOT NULL AND stale_dismissed_at IS NULL AND hidden_at IS NULL "
         "ORDER BY source_id"
     ).fetchall()
     out: list[dict] = []
@@ -418,6 +422,32 @@ def restore_stale_source(conn: sqlite3.Connection, source_id: str) -> bool:
     return cur.rowcount > 0
 
 
+def hide_source(conn: sqlite3.Connection, source_id: str, now: str) -> bool:
+    """Mark one usage-reporting source as hidden; caller must commit.
+
+    Returns False when the source does not exist (for the endpoint's 404).
+    Hidden sources keep all historical `usage_point` data intact, are excluded
+    from stale alerts, and auto-unhide on the next `upsert_points` report.
+    """
+    cur = conn.execute(
+        "UPDATE source SET hidden_at = ? WHERE source_id = ?",
+        (now, source_id),
+    )
+    return cur.rowcount > 0
+
+
+def unhide_source(conn: sqlite3.Connection, source_id: str) -> bool:
+    """Restore a previously hidden usage-reporting source; caller must commit.
+
+    Returns False when the source does not exist (for the endpoint's 404).
+    """
+    cur = conn.execute(
+        "UPDATE source SET hidden_at = NULL WHERE source_id = ?",
+        (source_id,),
+    )
+    return cur.rowcount > 0
+
+
 def list_usage_sources(
     conn: sqlite3.Connection,
     alias_lookup: Mapping[str, str] | None = None,
@@ -440,7 +470,7 @@ def list_usage_sources(
 
     source_rows = conn.execute(
         "SELECT source_id, label, last_seen, frozen_before, auth_valid, "
-        "       last_auth_at, stale_dismissed_at, last_ip, "
+        "       last_auth_at, stale_dismissed_at, hidden_at, last_ip, "
         "       agent_version, tokscale_version, agent_platform "
         "FROM source "
         "WHERE last_seen IS NOT NULL "
@@ -512,6 +542,7 @@ def list_usage_sources(
         auth_valid,
         last_auth_at,
         stale_dismissed_at,
+        hidden_at,
         last_ip,
         agent_version,
         tokscale_version,
@@ -534,6 +565,8 @@ def list_usage_sources(
             "is_stale": is_stale,
             "stale_dismissed": stale_dismissed_at is not None,
             "stale_dismissed_at": stale_dismissed_at,
+            "hidden": hidden_at is not None,
+            "hidden_at": hidden_at,
             "auth_valid": bool(auth_valid),
             "last_auth_at": last_auth_at,
             "frozen_before": frozen_before,

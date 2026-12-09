@@ -563,3 +563,79 @@ def test_list_usage_sources_excludes_stubs_and_computes_stats(tmp_path):
     bad = rows[2]
     assert bad["is_stale"] is False
     conn.close()
+
+
+def test_init_schema_adds_hidden_at_column_on_legacy_db(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE source ("
+        "source_id TEXT PRIMARY KEY, label TEXT, last_seen TEXT)"
+    )
+    now_iso = datetime.now(UTC8).isoformat()
+    conn.execute(
+        "INSERT INTO source (source_id, label, last_seen) VALUES (?, ?, ?)",
+        ("legacy-box", "Legacy Box", now_iso),
+    )
+    conn.commit()
+
+    usage_store.init_schema(conn)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(source)")}
+    assert "hidden_at" in cols
+
+    rows = usage_store.list_usage_sources(conn)
+    assert len(rows) == 1
+    assert rows[0]["source_id"] == "legacy-box"
+    assert rows[0]["hidden"] is False
+    assert rows[0]["hidden_at"] is None
+    conn.close()
+
+
+def test_hide_unhide_source_preserves_usage_and_resets_on_report(tmp_path):
+    conn = _connect(tmp_path)
+    today = datetime.now(UTC8).date().isoformat()
+    now_iso = datetime.now(UTC8).isoformat()
+    usage_store.upsert_points(
+        conn,
+        "dev-a",
+        "Dev A",
+        [{"date": today, "model_id": "gpt-5", "input_tokens": 1200, "output_tokens": 300}],
+        reported_at=today,
+        now=now_iso,
+    )
+    conn.commit()
+
+    ts_before = usage_store.query_timeseries(conn, days=30, alias_lookup={})
+    raw_before = usage_store.list_raw_model_usage(conn, days=30)
+
+    hidden_ts = "2026-12-09T10:00:00+08:00"
+    assert usage_store.hide_source(conn, "dev-a", hidden_ts) is True
+    assert usage_store.hide_source(conn, "ghost", hidden_ts) is False
+    assert usage_store.unhide_source(conn, "ghost") is False
+    conn.commit()
+
+    rows = usage_store.list_usage_sources(conn)
+    assert len(rows) == 1
+    assert rows[0]["hidden"] is True
+    assert rows[0]["hidden_at"] == hidden_ts
+
+    # Hiding a source must never alter historical usage data or aggregates.
+    assert usage_store.query_timeseries(conn, days=30, alias_lookup={}) == ts_before
+    assert usage_store.list_raw_model_usage(conn, days=30) == raw_before
+
+    # Explicit unhide clears hidden_at.
+    assert usage_store.unhide_source(conn, "dev-a") is True
+    conn.commit()
+    rows = usage_store.list_usage_sources(conn)
+    assert rows[0]["hidden"] is False
+    assert rows[0]["hidden_at"] is None
+
+    # Hide again, then a fresh zero-point report must auto-unhide it.
+    assert usage_store.hide_source(conn, "dev-a", hidden_ts) is True
+    conn.commit()
+    usage_store.upsert_points(conn, "dev-a", None, [], now=now_iso)
+    conn.commit()
+    rows = usage_store.list_usage_sources(conn)
+    assert rows[0]["hidden"] is False
+    assert rows[0]["hidden_at"] is None
+    conn.close()

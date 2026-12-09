@@ -133,6 +133,37 @@ def test_dismiss_unknown_source_returns_404(tmp_path, monkeypatch):
     assert resp.status_code == 404
 
 
+def test_hidden_source_excluded_from_stale_alerts_until_unhidden_or_reported(tmp_path):
+    conn = _connect(tmp_path)
+    _report(conn, "dev-a", NOW - timedelta(days=5), label="Dev A")
+    assert [s["source_id"] for s in usage_store.get_stale_sources(conn, now=NOW)] == ["dev-a"]
+
+    assert usage_store.hide_source(conn, "dev-a", NOW.isoformat()) is True
+    conn.commit()
+    assert usage_store.get_stale_sources(conn, now=NOW) == []
+
+    # Manual unhide re-surfaces the stale alert while still silent >24h.
+    assert usage_store.unhide_source(conn, "dev-a") is True
+    conn.commit()
+    assert [s["source_id"] for s in usage_store.get_stale_sources(conn, now=NOW)] == ["dev-a"]
+
+    # Hide again, then device reports and later goes silent >24h -> auto-unhidden & alerts again.
+    assert usage_store.hide_source(conn, "dev-a", NOW.isoformat()) is True
+    conn.commit()
+    _report(conn, "dev-a", NOW - timedelta(days=2), label="Dev A")
+    assert [s["source_id"] for s in usage_store.get_stale_sources(conn, now=NOW)] == ["dev-a"]
+
+
+def test_hidden_source_excluded_from_stale_endpoint(tmp_path, monkeypatch):
+    conn = _setup_web(tmp_path, monkeypatch)
+    _report(conn, "dev-a", datetime.now(UTC8) - timedelta(hours=30), label="Dev A")
+    usage_store.hide_source(conn, "dev-a", datetime.now(UTC8).isoformat())
+    conn.commit()
+    conn.close()
+    client = TestClient(web.app)
+    assert client.get("/api/sources/stale").json() == []
+
+
 # --- frontend structure ---
 
 from pathlib import Path
