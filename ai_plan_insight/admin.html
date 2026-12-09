@@ -457,7 +457,7 @@
     flex-shrink: 0;
   }
 
-  /* ---- Section nav + collapsible section cards ---- */
+  /* ---- Section nav + section panels ---- */
   .admin-layout { display: block; }
   .section-nav {
     position: sticky;
@@ -490,9 +490,17 @@
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .section-nav a:hover { color: var(--ink); }
   .section-nav a.active { background: var(--surface-strong); color: var(--ink); }
+  .nav-dirty-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warning);
+  }
   .nav-badge {
     display: inline-flex;
     align-items: center;
@@ -520,10 +528,6 @@
     color: var(--error);
   }
   .admin-sections { min-width: 0; }
-  .section {
-    scroll-margin-top: calc(var(--nav-h) + var(--subnav-h) + 12px);
-  }
-  .section + .section { margin-top: 12px; }
   h2 {
     font-size: 16px;
     font-weight: 600;
@@ -547,44 +551,13 @@
   .panel-head {
     display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding: 14px 16px;
     background: var(--surface-card);
-    transition: background-color 0.12s ease;
-  }
-  .panel-head:hover { background: var(--canvas-soft); }
-  .section.is-open > .panel > .panel-head {
     border-bottom: 1px solid var(--hairline);
   }
-  .panel-toggle {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: auto;
-    padding: 14px 16px;
-    justify-content: flex-start;
-    align-items: center;
-    gap: 12px;
-    text-align: left;
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    color: inherit;
-    white-space: normal;
-  }
-  .panel-toggle:hover { border-color: transparent; }
-  .panel-toggle:active { background: transparent; }
-  .panel-chevron {
-    flex: 0 0 auto;
-    width: 18px;
-    height: 18px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--muted);
-    transform: rotate(-90deg);
-    transition: transform 0.16s ease, color 0.12s ease;
-  }
-  .panel-toggle:hover .panel-chevron { color: var(--ink); }
-  .section.is-open > .panel > .panel-head .panel-chevron { transform: rotate(0deg); }
   .panel-heading {
     display: flex;
     flex-direction: column;
@@ -647,7 +620,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding-right: 16px;
   }
   .panel-head-actions button { height: 32px; padding: 0 12px; font-size: 13px; }
   .panel-intro {
@@ -989,6 +961,18 @@
   }
   .subpanel-toggle:hover { border-color: transparent; }
   .subpanel-toggle:active { background: transparent; }
+  .panel-chevron {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    transform: rotate(-90deg);
+    transition: transform 0.16s ease, color 0.12s ease;
+  }
+  .subpanel-toggle:hover .panel-chevron { color: var(--ink); }
   .subpanel.is-open > .subpanel-head .panel-chevron { transform: rotate(0deg); }
   .subpanel-title {
     font-size: 14px;
@@ -1176,7 +1160,7 @@
     }
     h1 { font-size: 36px; letter-spacing: -1px; }
     .page-lede { font-size: 15px; margin-top: 10px; }
-    .panel-toggle { padding: 16px 24px; }
+    .panel-head { padding: 16px 24px; }
     .subpanel-toggle { padding: 14px 24px; }
     .panel-heading {
       flex-direction: row;
@@ -1184,7 +1168,6 @@
       flex-wrap: wrap;
       gap: 4px 14px;
     }
-    .panel-head-actions { padding-right: 24px; }
     .panel-intro { padding: 14px 24px; }
     .panel-body { padding: 24px; }
     .panel-empty { padding: 20px 24px; }
@@ -1233,10 +1216,9 @@
       color: var(--muted);
     }
     .section-nav a { height: 34px; padding: 0 10px; border-radius: var(--rounded-md); font-size: 14px; }
+    .section-nav a:hover:not(.active) { background: var(--hairline-soft); }
     .section-nav a.active { background: var(--surface-card); box-shadow: inset 0 0 0 1px var(--hairline); }
     .section-nav .nav-badge { margin-left: auto; }
-    .section { scroll-margin-top: calc(var(--nav-h) + 16px); }
-    .section + .section { margin-top: 14px; }
   }
 </style>
 </head>
@@ -1290,7 +1272,6 @@
         <p class="page-lede">配置看板的数据来源与显示方式。所有配置保存在 SQLite 数据库 <code>usage.db</code> 中。</p>
       </div>
       <div class="page-head-actions">
-        <button id="toggle-all-sections-btn" type="button">全部展开</button>
         <button id="logout-btn" type="button">退出登录</button>
       </div>
     </div>
@@ -1299,434 +1280,394 @@
       <nav class="section-nav" id="section-nav" aria-label="设置分区">
         <div class="section-nav-group">
           <div class="section-nav-label">数据源</div>
-          <a href="#instances-panel"><span>订阅实例</span><span class="nav-badge" id="nav-badge-instances"></span></a>
-          <a href="#usage-sources-panel"><span>用量上报机器</span><span class="nav-badge" id="nav-badge-usage-sources"></span></a>
+          <a href="#instances-panel" class="active" aria-current="page"><span>订阅实例</span><span class="nav-badge" id="nav-badge-instances"></span></a>
+          <a href="#usage-sources-panel"><span>用量上报机器</span><span class="nav-dirty-dot" id="nav-dirty-usage-sources" title="有未保存更改" aria-label="有未保存更改" hidden></span><span class="nav-badge" id="nav-badge-usage-sources"></span></a>
         </div>
         <div class="section-nav-group">
           <div class="section-nav-label">模型</div>
-          <a href="#aliases-panel"><span>模型别名</span><span class="nav-badge" id="nav-badge-aliases"></span></a>
-          <a href="#prices-panel"><span>模型价格</span><span class="nav-badge" id="nav-badge-prices"></span></a>
+          <a href="#aliases-panel"><span>模型别名</span><span class="nav-dirty-dot" id="nav-dirty-aliases" title="有未保存更改" aria-label="有未保存更改" hidden></span><span class="nav-badge" id="nav-badge-aliases"></span></a>
+          <a href="#prices-panel"><span>模型价格</span><span class="nav-dirty-dot" id="nav-dirty-prices" title="有未保存更改" aria-label="有未保存更改" hidden></span><span class="nav-badge" id="nav-badge-prices"></span></a>
         </div>
         <div class="section-nav-group">
           <div class="section-nav-label">系统</div>
-          <a href="#push-auth-panel"><span>推送认证</span></a>
-          <a href="#display-settings-panel"><span>显示设置</span></a>
+          <a href="#push-auth-panel"><span>推送认证</span><span class="nav-dirty-dot" id="nav-dirty-push-auth" title="有未保存更改" aria-label="有未保存更改" hidden></span></a>
+          <a href="#display-settings-panel"><span>显示设置</span><span class="nav-dirty-dot" id="nav-dirty-display-settings" title="有未保存更改" aria-label="有未保存更改" hidden></span></a>
           <a href="#password-panel"><span>管理密码</span></a>
           <a href="#io-panel"><span>导入导出</span></a>
         </div>
       </nav>
 
       <div class="admin-sections">
-        <section class="section is-open" id="instances-panel" data-section="instances-panel">
+        <section class="section" id="instances-panel" data-section="instances-panel">
           <div class="panel">
             <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="true" aria-controls="instances-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row"><h2>订阅实例</h2></span>
-                  <span class="panel-summary" id="summary-instances">加载中…</span>
-                </span>
-              </button>
+              <div class="panel-heading">
+                <div class="panel-title-row"><h2>订阅实例</h2></div>
+                <div class="panel-summary" id="summary-instances">加载中…</div>
+              </div>
               <div class="panel-head-actions">
                 <button class="primary cta" id="new-instance-btn" type="button">新建实例</button>
               </div>
             </div>
-            <div class="panel-collapse" id="instances-content">
-              <div class="panel-intro">
-                <p class="section-desc">每个实例对应看板上的一张卡片。fetch 模式由面板主动拉取，push 模式等待本地 Agent 推送。</p>
-              </div>
-              <div class="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>标签</th><th>类型</th><th>模式</th><th>排序</th><th>状态</th><th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody id="instances-body"></tbody>
-                </table>
-              </div>
-              <p class="muted panel-empty" id="instances-empty" style="display:none;">
-                还没有实例，点「新建实例」添加一个。
-              </p>
+            <div class="panel-intro">
+              <p class="section-desc">每个实例对应看板上的一张卡片。fetch 模式由面板主动拉取，push 模式等待本地 Agent 推送。</p>
             </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>标签</th><th>类型</th><th>模式</th><th>排序</th><th>状态</th><th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="instances-body"></tbody>
+              </table>
+            </div>
+            <p class="muted panel-empty" id="instances-empty" style="display:none;">
+              还没有实例，点「新建实例」添加一个。
+            </p>
           </div>
         </section>
 
-        <section class="section" id="usage-sources-panel" data-section="usage-sources-panel">
+        <section class="section" id="usage-sources-panel" data-section="usage-sources-panel" hidden>
           <div class="panel">
             <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="usage-sources-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row"><h2>用量上报机器</h2></span>
-                  <span class="panel-summary" id="summary-usage-sources">加载中…</span>
-                </span>
-              </button>
+              <div class="panel-heading">
+                <div class="panel-title-row"><h2>用量上报机器</h2></div>
+                <div class="panel-summary" id="summary-usage-sources">加载中…</div>
+              </div>
               <div class="panel-head-actions">
                 <button id="usage-sources-refresh-btn" type="button">刷新</button>
                 <button class="primary" id="agent-install-btn" type="button">安装新设备</button>
               </div>
             </div>
-            <div class="panel-collapse" id="usage-sources-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">
-                  通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型；不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。
-                </p>
-              </div>
-              <div class="price-toolbar" id="usage-sources-toolbar" style="display:none;">
-                <div class="range-pill-group" role="tablist" aria-label="用量上报机器筛选">
-                  <button type="button" class="range-pill active" role="tab" aria-selected="true" data-source-filter="active">使用中 <span class="pill-count" data-source-filter-count="active">0</span></button>
-                  <button type="button" class="range-pill" role="tab" aria-selected="false" data-source-filter="hidden">已隐藏 <span class="pill-count" data-source-filter-count="hidden">0</span></button>
-                </div>
-              </div>
-              <div class="table-scroll">
-                <table id="usage-sources-table">
-                  <thead>
-                    <tr>
-                      <th>机器</th>
-                      <th>版本</th>
-                      <th>状态</th>
-                      <th>推送认证</th>
-                      <th>最后上报</th>
-                      <th>近 30 天 / 累计 Token</th>
-                      <th>数据范围</th>
-                      <th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody id="usage-sources-body"></tbody>
-                </table>
-              </div>
-              <p class="muted panel-empty" id="usage-sources-filter-empty" style="display:none;"></p>
-              <p class="muted panel-empty" id="usage-sources-empty" style="display:none;">
-                还没有收到任何机器的用量上报。点右上角「安装新设备」生成一键安装命令，或配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code>。
+            <div class="panel-intro">
+              <p class="section-desc">
+                通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型；不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。
               </p>
-              <div class="usage-sources-notice" id="usage-sources-notice" style="display:none;"></div>
-              <p class="error panel-empty" id="usage-sources-error" style="display:none;"></p>
+            </div>
+            <div class="price-toolbar" id="usage-sources-toolbar" style="display:none;">
+              <div class="range-pill-group" role="tablist" aria-label="用量上报机器筛选">
+                <button type="button" class="range-pill active" role="tab" aria-selected="true" data-source-filter="active">使用中 <span class="pill-count" data-source-filter-count="active">0</span></button>
+                <button type="button" class="range-pill" role="tab" aria-selected="false" data-source-filter="hidden">已隐藏 <span class="pill-count" data-source-filter-count="hidden">0</span></button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table id="usage-sources-table">
+                <thead>
+                  <tr>
+                    <th>机器</th>
+                    <th>版本</th>
+                    <th>状态</th>
+                    <th>推送认证</th>
+                    <th>最后上报</th>
+                    <th>近 30 天 / 累计 Token</th>
+                    <th>数据范围</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="usage-sources-body"></tbody>
+              </table>
+            </div>
+            <p class="muted panel-empty" id="usage-sources-filter-empty" style="display:none;"></p>
+            <p class="muted panel-empty" id="usage-sources-empty" style="display:none;">
+              还没有收到任何机器的用量上报。点右上角「安装新设备」生成一键安装命令，或配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code>。
+            </p>
+            <div class="usage-sources-notice" id="usage-sources-notice" style="display:none;"></div>
+            <p class="error panel-empty" id="usage-sources-error" style="display:none;"></p>
 
-              <div class="subpanel" id="agent-release-settings">
-                <div class="subpanel-head">
-                  <button type="button" class="subpanel-toggle" id="agent-settings-toggle-btn" aria-expanded="false" aria-controls="agent-settings-content">
-                    <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                    <span class="panel-heading">
-                      <span class="panel-title-row">
-                        <span class="subpanel-title">发布与更新设置</span>
-                        <span class="dirty-dot" id="dirty-agent-settings" hidden>未保存</span>
-                      </span>
-                      <span class="panel-summary" id="summary-agent-settings">加载中…</span>
+            <div class="subpanel" id="agent-release-settings">
+              <div class="subpanel-head">
+                <button type="button" class="subpanel-toggle" id="agent-settings-toggle-btn" aria-expanded="false" aria-controls="agent-settings-content">
+                  <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
+                  <span class="panel-heading">
+                    <span class="panel-title-row">
+                      <span class="subpanel-title">发布与更新设置</span>
+                      <span class="dirty-dot" id="dirty-agent-settings" hidden>未保存</span>
                     </span>
-                  </button>
-                </div>
-                <div class="subpanel-collapse" id="agent-settings-content" hidden>
-                  <div class="panel-body">
-                    <div class="inline-alert err" id="agent-manifest-error" hidden></div>
-                    <div class="agent-resolved-bar">
-                      <div class="source-metric">
-                        <div class="source-metric-label">当前解析 Agent 版本</div>
-                        <div class="source-metric-val" id="agent-resolved-version">—</div>
-                      </div>
-                      <div class="source-metric">
-                        <div class="source-metric-label">当前解析 tokscale 版本</div>
-                        <div class="source-metric-val" id="agent-resolved-tokscale-version">—</div>
-                      </div>
-                      <div class="source-metric">
-                        <div class="source-metric-label">上次刷新时间</div>
-                        <div class="source-metric-val agent-resolved-time" id="agent-manifest-cached-at">—</div>
-                      </div>
+                    <span class="panel-summary" id="summary-agent-settings">加载中…</span>
+                  </span>
+                </button>
+              </div>
+              <div class="subpanel-collapse" id="agent-settings-content" hidden>
+                <div class="panel-body">
+                  <div class="inline-alert err" id="agent-manifest-error" hidden></div>
+                  <div class="agent-resolved-bar">
+                    <div class="source-metric">
+                      <div class="source-metric-label">当前解析 Agent 版本</div>
+                      <div class="source-metric-val" id="agent-resolved-version">—</div>
                     </div>
-                    <div class="panel-split">
-                      <div class="field">
-                        <label for="agent-public-base-url">公网访问地址（public_base_url）</label>
-                        <input id="agent-public-base-url" type="url" class="mono" placeholder="留空自动识别当前访问地址">
-                        <div class="help">用于生成安装命令和更新清单地址；反代或自定义域名场景建议显式填写。</div>
-                      </div>
-                      <div class="field">
-                        <label for="agent-github-repo">GitHub 仓库（github_repo）</label>
-                        <input id="agent-github-repo" class="mono" placeholder="FlintyLemming/ai-usage-agent">
-                        <div class="help">Agent 发行版来源仓库，默认 <code>FlintyLemming/ai-usage-agent</code>。</div>
-                      </div>
+                    <div class="source-metric">
+                      <div class="source-metric-label">当前解析 tokscale 版本</div>
+                      <div class="source-metric-val" id="agent-resolved-tokscale-version">—</div>
                     </div>
-                    <div class="panel-split">
-                      <div class="field">
-                        <label for="agent-desired-version">目标 Agent 版本（desired_agent_version）</label>
-                        <input id="agent-desired-version" class="mono" placeholder="留空自动跟随最新 Release">
-                        <div class="help">留空自动跟随最新 GitHub Release；填写版本号可锁定分发版本。</div>
-                      </div>
-                      <div class="field">
-                        <label for="agent-desired-tokscale-version">目标 tokscale 版本（desired_tokscale_version）</label>
-                        <input id="agent-desired-tokscale-version" class="mono" placeholder="留空自动跟随最新 npm 版本">
-                        <div class="help">留空自动跟随最新 npm <code>tokscale</code> 版本；填写版本号可锁定分发版本。</div>
-                      </div>
+                    <div class="source-metric">
+                      <div class="source-metric-label">上次刷新时间</div>
+                      <div class="source-metric-val agent-resolved-time" id="agent-manifest-cached-at">—</div>
+                    </div>
+                  </div>
+                  <div class="panel-split">
+                    <div class="field">
+                      <label for="agent-public-base-url">公网访问地址（public_base_url）</label>
+                      <input id="agent-public-base-url" type="url" class="mono" placeholder="留空自动识别当前访问地址">
+                      <div class="help">用于生成安装命令和更新清单地址；反代或自定义域名场景建议显式填写。</div>
                     </div>
                     <div class="field">
-                      <label class="check-label">
-                        <input id="agent-auto-update-enabled" type="checkbox" checked>
-                        <span>启用自动更新（auto_update_enabled）：开启后上报响应会下发目标版本与更新清单提示</span>
-                      </label>
+                      <label for="agent-github-repo">GitHub 仓库（github_repo）</label>
+                      <input id="agent-github-repo" class="mono" placeholder="FlintyLemming/ai-usage-agent">
+                      <div class="help">Agent 发行版来源仓库，默认 <code>FlintyLemming/ai-usage-agent</code>。</div>
                     </div>
                   </div>
-                  <div class="panel-foot">
-                    <span id="agent-settings-status" class="muted status"></span>
-                    <div class="actions">
-                      <button id="agent-refresh-manifest-btn" type="button">立即刷新上游版本</button>
-                      <button class="primary" id="agent-settings-save-btn" type="button">保存设置</button>
+                  <div class="panel-split">
+                    <div class="field">
+                      <label for="agent-desired-version">目标 Agent 版本（desired_agent_version）</label>
+                      <input id="agent-desired-version" class="mono" placeholder="留空自动跟随最新 Release">
+                      <div class="help">留空自动跟随最新 GitHub Release；填写版本号可锁定分发版本。</div>
+                    </div>
+                    <div class="field">
+                      <label for="agent-desired-tokscale-version">目标 tokscale 版本（desired_tokscale_version）</label>
+                      <input id="agent-desired-tokscale-version" class="mono" placeholder="留空自动跟随最新 npm 版本">
+                      <div class="help">留空自动跟随最新 npm <code>tokscale</code> 版本；填写版本号可锁定分发版本。</div>
                     </div>
                   </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="aliases-panel" data-section="aliases-panel">
-          <div class="panel">
-            <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="aliases-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row">
-                    <h2>模型别名</h2>
-                    <span class="dirty-dot" id="dirty-aliases" hidden>未保存</span>
-                  </span>
-                  <span class="panel-summary" id="summary-aliases">加载中…</span>
-                </span>
-              </button>
-            </div>
-            <div class="panel-collapse" id="aliases-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">把不同来源上报的原始模型 ID 归并到同一个展示名；未配置的 ID 原样展示。</p>
-              </div>
-              <div class="panel-body">
-                <div id="aliases-rows"></div>
-                <button id="alias-add-btn" type="button" style="margin-top:4px;">添加一组</button>
-              </div>
-              <div class="panel-foot">
-                <span id="alias-status" class="muted status"></span>
-                <div class="actions">
-                  <button class="primary" id="alias-save-btn" type="button">保存别名</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="prices-panel" data-section="prices-panel">
-          <div class="panel">
-            <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="prices-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row">
-                    <h2>模型价格</h2>
-                    <span class="dirty-dot" id="dirty-prices" hidden>未保存</span>
-                  </span>
-                  <span class="panel-summary" id="summary-prices">加载中…</span>
-                </span>
-              </button>
-            </div>
-            <div class="panel-collapse" id="prices-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">
-                  成本按每个原始模型 ID 的单价计算，价格自动从 LiteLLM / OpenRouter / models.dev 获取；
-                  这里只列出这三个源都查不到价的模型，填了才会计入成本。
-                  单位 <strong>USD / 百万 Token</strong>，照抄各家定价页即可；不打算计价的模型可点「隐藏」移出待补价列表（不影响用量统计，也不会写入 0 价格）。
-                </p>
-              </div>
-              <div class="price-toolbar" id="price-toolbar" style="display:none;">
-                <div class="range-pill-group" role="tablist" aria-label="模型价格筛选">
-                  <button type="button" class="range-pill active" role="tab" aria-selected="true" data-price-filter="pending">待补价 <span class="pill-count" data-filter-count="pending">0</span></button>
-                  <button type="button" class="range-pill" role="tab" aria-selected="false" data-price-filter="configured">已配置 <span class="pill-count" data-filter-count="configured">0</span></button>
-                  <button type="button" class="range-pill" role="tab" aria-selected="false" data-price-filter="all">全部 <span class="pill-count" data-filter-count="all">0</span></button>
-                  <button type="button" class="range-pill" role="tab" aria-selected="false" data-price-filter="hidden">已隐藏 <span class="pill-count" data-filter-count="hidden">0</span></button>
-                </div>
-                <div class="price-search-wrap">
-                  <input type="search" id="price-search" class="price-search" placeholder="搜索模型 ID…" aria-label="搜索模型 ID">
-                </div>
-              </div>
-              <div class="table-scroll">
-                <table id="prices-table">
-                  <thead>
-                    <tr>
-                      <th>模型 ID</th><th>近 90 天 Token</th><th>输入</th><th>输出</th>
-                      <th>缓存读取</th><th>缓存写入</th><th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody id="prices-body"></tbody>
-                </table>
-              </div>
-              <div class="prices-more-bar" id="prices-more-bar" style="display:none;">
-                <button type="button" class="prices-more-btn" id="prices-more-btn"></button>
-              </div>
-              <p class="muted panel-empty" id="prices-filter-empty" style="display:none;"></p>
-              <p class="muted panel-empty" id="prices-empty" style="display:none;">
-                近 90 天内没有缺少价格的模型。
-              </p>
-              <p class="muted panel-empty" id="prices-not-ready" style="display:none;">
-                价格数据尚未就绪，请稍后刷新。
-              </p>
-              <div class="panel-foot">
-                <span id="price-status" class="muted status"></span>
-                <div class="actions">
-                  <button class="primary" id="price-save-btn" type="button">保存价格</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="push-auth-panel" data-section="push-auth-panel">
-          <div class="panel">
-            <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="push-auth-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row">
-                    <h2>推送认证</h2>
-                    <span class="dirty-dot" id="dirty-push-auth" hidden>未保存</span>
-                  </span>
-                  <span class="panel-summary" id="summary-push-auth">加载中…</span>
-                </span>
-              </button>
-            </div>
-            <div class="panel-collapse" id="push-auth-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">
-                  <code>POST /api/push/v2/{instance_id}</code> 与 <code>POST /api/usage/report</code>
-                  共用这一个 token。
-                </p>
-              </div>
-              <div class="panel-body">
-                <div class="field">
-                  <label for="push-secret">push_auth_secret</label>
-                  <div class="input-row">
-                    <input id="push-secret" data-masked="1" class="mono">
-                    <button class="link" id="push-secret-reveal-btn" type="button">显示</button>
-                    <button class="link" id="push-secret-generate-btn" type="button">生成随机值</button>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="check-label">
-                    <input id="enforce-push-auth" type="checkbox">
-                    <span>强制校验（enforce_push_auth）：关闭时 token 错误只记日志，开启后直接 401</span>
-                  </label>
-                </div>
-              </div>
-              <div class="panel-foot">
-                <span id="push-auth-status" class="muted status"></span>
-                <div class="actions">
-                  <button class="primary" id="push-auth-save-btn" type="button">保存推送认证</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="display-settings-panel" data-section="display-settings-panel">
-          <div class="panel">
-            <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="display-settings-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row">
-                    <h2>显示设置</h2>
-                    <span class="dirty-dot" id="dirty-display-settings" hidden>未保存</span>
-                  </span>
-                  <span class="panel-summary" id="summary-display-settings">加载中…</span>
-                </span>
-              </button>
-            </div>
-            <div class="panel-collapse" id="display-settings-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">
-                  push 模式的订阅卡片在最后一次推送后超过该时长会从面板隐藏；fetch 模式卡片不受影响（始终展示）。单位为<b>小时</b>，允许小数，最小 <code>0.5</code>（30 分钟）。
-                </p>
-              </div>
-              <div class="panel-body">
-                <div class="field" style="max-width:20rem;">
-                  <label for="push-card-ttl">推送卡片最长显示时长（小时）</label>
-                  <input id="push-card-ttl" type="number" min="0.5" step="any">
-                </div>
-              </div>
-              <div class="panel-foot">
-                <span id="display-settings-status" class="muted status"></span>
-                <div class="actions">
-                  <button class="primary" id="display-settings-save-btn" type="button">保存显示设置</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="password-panel" data-section="password-panel">
-          <div class="panel">
-            <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="password-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row"><h2>管理密码</h2></span>
-                  <span class="panel-summary" id="summary-password">修改登录密码或注销全部设备</span>
-                </span>
-              </button>
-            </div>
-            <div class="panel-collapse" id="password-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">至少 8 位。修改成功后其他设备的登录会全部失效。</p>
-              </div>
-              <div class="panel-body">
-                <div class="field" style="max-width:24rem;">
-                  <label for="pwd-old">原密码</label>
-                  <input id="pwd-old" type="password" autocomplete="current-password">
-                </div>
-                <div class="panel-split">
                   <div class="field">
-                    <label for="pwd-new">新密码</label>
-                    <input id="pwd-new" type="password" autocomplete="new-password">
-                  </div>
-                  <div class="field">
-                    <label for="pwd-confirm">确认新密码</label>
-                    <input id="pwd-confirm" type="password" autocomplete="new-password">
+                    <label class="check-label">
+                      <input id="agent-auto-update-enabled" type="checkbox" checked>
+                      <span>启用自动更新（auto_update_enabled）：开启后上报响应会下发目标版本与更新清单提示</span>
+                    </label>
                   </div>
                 </div>
-              </div>
-              <div class="panel-foot">
-                <span id="pwd-status" class="muted status"></span>
-                <div class="actions">
-                  <button class="danger" id="logout-all-btn" type="button">退出所有设备</button>
-                  <button class="primary" id="pwd-save-btn" type="button">修改密码</button>
+                <div class="panel-foot">
+                  <span id="agent-settings-status" class="muted status"></span>
+                  <div class="actions">
+                    <button id="agent-refresh-manifest-btn" type="button">立即刷新上游版本</button>
+                    <button class="primary" id="agent-settings-save-btn" type="button">保存设置</button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section class="section" id="io-panel" data-section="io-panel">
+        <section class="section" id="aliases-panel" data-section="aliases-panel" hidden>
           <div class="panel">
             <div class="panel-head">
-              <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="io-content">
-                <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
-                <span class="panel-heading">
-                  <span class="panel-title-row"><h2>导入导出</h2></span>
-                  <span class="panel-summary" id="summary-io">导出备份或粘贴 JSON 覆盖配置</span>
-                </span>
-              </button>
+              <div class="panel-heading">
+                <div class="panel-title-row">
+                  <h2>模型别名</h2>
+                  <span class="dirty-dot" id="dirty-aliases" hidden>未保存</span>
+                </div>
+                <div class="panel-summary" id="summary-aliases">加载中…</div>
+              </div>
+            </div>
+            <div class="panel-intro">
+              <p class="section-desc">把不同来源上报的原始模型 ID 归并到同一个展示名；未配置的 ID 原样展示。</p>
+            </div>
+            <div class="panel-body">
+              <div id="aliases-rows"></div>
+              <button id="alias-add-btn" type="button" style="margin-top:4px;">添加一组</button>
+            </div>
+            <div class="panel-foot">
+              <span id="alias-status" class="muted status"></span>
+              <div class="actions">
+                <button class="primary" id="alias-save-btn" type="button">保存别名</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="prices-panel" data-section="prices-panel" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div class="panel-heading">
+                <div class="panel-title-row">
+                  <h2>模型价格</h2>
+                  <span class="dirty-dot" id="dirty-prices" hidden>未保存</span>
+                </div>
+                <div class="panel-summary" id="summary-prices">加载中…</div>
+              </div>
+            </div>
+            <div class="panel-intro">
+              <p class="section-desc">
+                成本按每个原始模型 ID 的单价计算，价格自动从 LiteLLM / OpenRouter / models.dev 获取；
+                这里只列出这三个源都查不到价的模型，填了才会计入成本。
+                单位 <strong>USD / 百万 Token</strong>，照抄各家定价页即可；不打算计价的模型可点「隐藏」移出待补价列表（不影响用量统计，也不会写入 0 价格）。
+              </p>
+            </div>
+            <div class="price-toolbar" id="price-toolbar" style="display:none;">
+              <div class="range-pill-group" role="tablist" aria-label="模型价格筛选">
+                <button type="button" class="range-pill active" role="tab" aria-selected="true" data-price-filter="pending">待补价 <span class="pill-count" data-filter-count="pending">0</span></button>
+                <button type="button" class="range-pill" role="tab" aria-selected="false" data-price-filter="configured">已配置 <span class="pill-count" data-filter-count="configured">0</span></button>
+                <button type="button" class="range-pill" role="tab" aria-selected="false" data-price-filter="all">全部 <span class="pill-count" data-filter-count="all">0</span></button>
+                <button type="button" class="range-pill" role="tab" aria-selected="false" data-price-filter="hidden">已隐藏 <span class="pill-count" data-filter-count="hidden">0</span></button>
+              </div>
+              <div class="price-search-wrap">
+                <input type="search" id="price-search" class="price-search" placeholder="搜索模型 ID…" aria-label="搜索模型 ID">
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table id="prices-table">
+                <thead>
+                  <tr>
+                    <th>模型 ID</th><th>近 90 天 Token</th><th>输入</th><th>输出</th>
+                    <th>缓存读取</th><th>缓存写入</th><th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="prices-body"></tbody>
+              </table>
+            </div>
+            <div class="prices-more-bar" id="prices-more-bar" style="display:none;">
+              <button type="button" class="prices-more-btn" id="prices-more-btn"></button>
+            </div>
+            <p class="muted panel-empty" id="prices-filter-empty" style="display:none;"></p>
+            <p class="muted panel-empty" id="prices-empty" style="display:none;">
+              近 90 天内没有缺少价格的模型。
+            </p>
+            <p class="muted panel-empty" id="prices-not-ready" style="display:none;">
+              价格数据尚未就绪，请稍后刷新。
+            </p>
+            <div class="panel-foot">
+              <span id="price-status" class="muted status"></span>
+              <div class="actions">
+                <button class="primary" id="price-save-btn" type="button">保存价格</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="push-auth-panel" data-section="push-auth-panel" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div class="panel-heading">
+                <div class="panel-title-row">
+                  <h2>推送认证</h2>
+                  <span class="dirty-dot" id="dirty-push-auth" hidden>未保存</span>
+                </div>
+                <div class="panel-summary" id="summary-push-auth">加载中…</div>
+              </div>
+            </div>
+            <div class="panel-intro">
+              <p class="section-desc">
+                <code>POST /api/push/v2/{instance_id}</code> 与 <code>POST /api/usage/report</code>
+                共用这一个 token。
+              </p>
+            </div>
+            <div class="panel-body">
+              <div class="field">
+                <label for="push-secret">push_auth_secret</label>
+                <div class="input-row">
+                  <input id="push-secret" data-masked="1" class="mono">
+                  <button class="link" id="push-secret-reveal-btn" type="button">显示</button>
+                  <button class="link" id="push-secret-generate-btn" type="button">生成随机值</button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="check-label">
+                  <input id="enforce-push-auth" type="checkbox">
+                  <span>强制校验（enforce_push_auth）：关闭时 token 错误只记日志，开启后直接 401</span>
+                </label>
+              </div>
+            </div>
+            <div class="panel-foot">
+              <span id="push-auth-status" class="muted status"></span>
+              <div class="actions">
+                <button class="primary" id="push-auth-save-btn" type="button">保存推送认证</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="display-settings-panel" data-section="display-settings-panel" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div class="panel-heading">
+                <div class="panel-title-row">
+                  <h2>显示设置</h2>
+                  <span class="dirty-dot" id="dirty-display-settings" hidden>未保存</span>
+                </div>
+                <div class="panel-summary" id="summary-display-settings">加载中…</div>
+              </div>
+            </div>
+            <div class="panel-intro">
+              <p class="section-desc">
+                push 模式的订阅卡片在最后一次推送后超过该时长会从面板隐藏；fetch 模式卡片不受影响（始终展示）。单位为<b>小时</b>，允许小数，最小 <code>0.5</code>（30 分钟）。
+              </p>
+            </div>
+            <div class="panel-body">
+              <div class="field" style="max-width:20rem;">
+                <label for="push-card-ttl">推送卡片最长显示时长（小时）</label>
+                <input id="push-card-ttl" type="number" min="0.5" step="any">
+              </div>
+            </div>
+            <div class="panel-foot">
+              <span id="display-settings-status" class="muted status"></span>
+              <div class="actions">
+                <button class="primary" id="display-settings-save-btn" type="button">保存显示设置</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="password-panel" data-section="password-panel" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div class="panel-heading">
+                <div class="panel-title-row"><h2>管理密码</h2></div>
+                <div class="panel-summary" id="summary-password">修改登录密码或注销全部设备</div>
+              </div>
+            </div>
+            <div class="panel-intro">
+              <p class="section-desc">至少 8 位。修改成功后其他设备的登录会全部失效。</p>
+            </div>
+            <div class="panel-body">
+              <div class="field" style="max-width:24rem;">
+                <label for="pwd-old">原密码</label>
+                <input id="pwd-old" type="password" autocomplete="current-password">
+              </div>
+              <div class="panel-split">
+                <div class="field">
+                  <label for="pwd-new">新密码</label>
+                  <input id="pwd-new" type="password" autocomplete="new-password">
+                </div>
+                <div class="field">
+                  <label for="pwd-confirm">确认新密码</label>
+                  <input id="pwd-confirm" type="password" autocomplete="new-password">
+                </div>
+              </div>
+            </div>
+            <div class="panel-foot">
+              <span id="pwd-status" class="muted status"></span>
+              <div class="actions">
+                <button class="danger" id="logout-all-btn" type="button">退出所有设备</button>
+                <button class="primary" id="pwd-save-btn" type="button">修改密码</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="io-panel" data-section="io-panel" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div class="panel-heading">
+                <div class="panel-title-row"><h2>导入导出</h2></div>
+                <div class="panel-summary" id="summary-io">导出备份或粘贴 JSON 覆盖配置</div>
+              </div>
               <div class="panel-head-actions">
                 <button id="export-btn" type="button">导出配置</button>
               </div>
             </div>
-            <div class="panel-collapse" id="io-content" hidden>
-              <div class="panel-intro">
-                <p class="section-desc">导出的 JSON 含明文凭据，请妥善保管；它不包含管理密码。</p>
+            <div class="panel-intro">
+              <p class="section-desc">导出的 JSON 含明文凭据，请妥善保管；它不包含管理密码。</p>
+            </div>
+            <div class="panel-body">
+              <div class="field">
+                <label for="import-text">粘贴配置 JSON</label>
+                <textarea id="import-text" placeholder='{"providers": {...}}'></textarea>
               </div>
-              <div class="panel-body">
-                <div class="field">
-                  <label for="import-text">粘贴配置 JSON</label>
-                  <textarea id="import-text" placeholder='{"providers": {...}}'></textarea>
-                </div>
-              </div>
-              <div class="panel-foot">
-                <span id="io-status" class="muted status"></span>
-                <div class="actions">
-                  <button class="danger" id="import-btn" type="button">导入（将覆盖现有全部配置）</button>
-                </div>
+            </div>
+            <div class="panel-foot">
+              <span id="io-status" class="muted status"></span>
+              <div class="actions">
+                <button class="danger" id="import-btn" type="button">导入（将覆盖现有全部配置）</button>
               </div>
             </div>
           </div>
@@ -1955,11 +1896,9 @@ async function boot() {
   if (session.authenticated) {
     loginView.style.display = 'none';
     adminView.style.display = 'block';
-    initCollapsibleSections();
+    initSectionNavigation();
     await loadProviderTypes();
     await loadAllSections();
-    openHashSection(false);
-    updateSectionNav();
     return;
   }
   adminView.style.display = 'none';
@@ -2237,7 +2176,7 @@ async function saveInstance() {
     return;
   }
   closeInstanceModal();
-  setSectionOpen('instances-panel', true);
+  setActiveSection('instances-panel', { historyMode: 'push', persist: true, scroll: false });
   await loadInstances();
 }
 
@@ -2888,12 +2827,10 @@ function collectAgentSettings() {
 
 function updateAgentSettingsDirty() {
   const dirty = document.getElementById('dirty-agent-settings');
-  if (!dirty) return;
-  if (!AGENT_SETTINGS_SAVED_JSON) {
-    dirty.hidden = true;
-    return;
-  }
-  dirty.hidden = JSON.stringify(collectAgentSettings()) === AGENT_SETTINGS_SAVED_JSON;
+  const isDirty = !!AGENT_SETTINGS_SAVED_JSON
+    && JSON.stringify(collectAgentSettings()) !== AGENT_SETTINGS_SAVED_JSON;
+  if (dirty) dirty.hidden = !isDirty;
+  setSectionNavDirty('usage-sources-panel', isDirty);
 }
 
 function renderAgentSettings(data) {
@@ -3056,9 +2993,7 @@ function renderEnrollWarnings() {
   if (gotoBtn) {
     gotoBtn.addEventListener('click', () => {
       closeInstallDeviceModal();
-      setSectionOpen('push-auth-panel', true);
-      const target = document.getElementById('push-auth-panel');
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setActiveSection('push-auth-panel', { historyMode: 'push', persist: true, scroll: true });
     });
   }
 }
@@ -3266,8 +3201,10 @@ function updateAliasesSummary() {
   }
   const badge = document.getElementById('nav-badge-aliases');
   if (badge) badge.textContent = groups ? `${groups}` : '';
+  const isDirty = JSON.stringify(current) !== ALIASES_SAVED_JSON;
   const dirty = document.getElementById('dirty-aliases');
-  if (dirty) dirty.hidden = JSON.stringify(current) === ALIASES_SAVED_JSON;
+  if (dirty) dirty.hidden = !isDirty;
+  setSectionNavDirty('aliases-panel', isDirty);
 }
 
 async function saveAliases() {
@@ -3370,6 +3307,7 @@ function updatePricesSummary() {
     if (summary) summary.textContent = '价格数据尚未就绪';
     if (badge) { badge.className = 'nav-badge'; badge.textContent = ''; }
     if (dirtyEl) dirtyEl.hidden = true;
+    setSectionNavDirty('prices-panel', false);
     return;
   }
 
@@ -3400,7 +3338,9 @@ function updatePricesSummary() {
       badge.title = '';
     }
   }
-  if (dirtyEl) dirtyEl.hidden = !PRICE_ROWS.some(isPriceRowDirty);
+  const isDirty = PRICE_ROWS.some(isPriceRowDirty);
+  if (dirtyEl) dirtyEl.hidden = !isDirty;
+  setSectionNavDirty('prices-panel', isDirty);
 }
 
 async function loadPrices() {
@@ -3715,12 +3655,12 @@ function updatePushAuthSummary() {
   if (summary) {
     summary.textContent = `${hasSecret ? '已配置' : '未配置'} · ${enforce ? '强制校验开启' : '仅记日志'}`;
   }
+  const secretChanged = input.dataset.masked !== '1' && input.value !== PUSH_AUTH_SAVED.secret;
+  const enforceChanged = enforce !== PUSH_AUTH_SAVED.enforce;
+  const isDirty = secretChanged || enforceChanged;
   const dirty = document.getElementById('dirty-push-auth');
-  if (dirty) {
-    const secretChanged = input.dataset.masked !== '1' && input.value !== PUSH_AUTH_SAVED.secret;
-    const enforceChanged = enforce !== PUSH_AUTH_SAVED.enforce;
-    dirty.hidden = !(secretChanged || enforceChanged);
-  }
+  if (dirty) dirty.hidden = !isDirty;
+  setSectionNavDirty('push-auth-panel', isDirty);
 }
 
 async function loadPushAuth() {
@@ -3792,8 +3732,10 @@ function updateDisplaySettingsSummary() {
   if (summary) {
     summary.textContent = raw !== '' ? `推送卡片超时 ${raw} 小时` : '未设置';
   }
+  const isDirty = String(raw) !== String(DISPLAY_SAVED_TTL);
   const dirty = document.getElementById('dirty-display-settings');
-  if (dirty) dirty.hidden = String(raw) === String(DISPLAY_SAVED_TTL);
+  if (dirty) dirty.hidden = !isDirty;
+  setSectionNavDirty('display-settings-panel', isDirty);
 }
 
 async function loadDisplaySettings() {
@@ -3976,166 +3918,153 @@ document.getElementById('logout-all-btn').addEventListener('click', logoutAll);
 document.getElementById('export-btn').addEventListener('click', doExport);
 document.getElementById('import-btn').addEventListener('click', doImport);
 
-// ── collapsible sections + section nav ─────────────────────
+// ── section navigation ─────────────────────────────────────
 
-const SECTION_STORAGE_KEY = 'ai-plan-insight:admin-open-sections';
+const ACTIVE_SECTION_STORAGE_KEY = 'ai-plan-insight:admin-active-section';
 const ALL_SECTION_IDS = [
   'instances-panel', 'usage-sources-panel', 'aliases-panel', 'prices-panel',
   'push-auth-panel', 'display-settings-panel', 'password-panel', 'io-panel',
 ];
-const DEFAULT_OPEN_SECTIONS = ['instances-panel'];
-let OPEN_SECTIONS = new Set(DEFAULT_OPEN_SECTIONS);
+const DEFAULT_ACTIVE_SECTION = 'instances-panel';
+let ACTIVE_SECTION = DEFAULT_ACTIVE_SECTION;
 let SECTIONS_BOUND = false;
-let ACTIVE_NAV_OVERRIDE = null;
 
-function readSavedOpenSections() {
+function getHashSectionId() {
+  const id = (location.hash || '').replace(/^#/, '');
+  return ALL_SECTION_IDS.includes(id) ? id : null;
+}
+
+function readSavedActiveSection() {
   try {
-    const raw = localStorage.getItem(SECTION_STORAGE_KEY);
-    if (raw === null) return DEFAULT_OPEN_SECTIONS;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_OPEN_SECTIONS;
-    return parsed.filter(id => ALL_SECTION_IDS.includes(id));
+    const saved = localStorage.getItem(ACTIVE_SECTION_STORAGE_KEY);
+    return ALL_SECTION_IDS.includes(saved) ? saved : null;
   } catch (e) {
-    return DEFAULT_OPEN_SECTIONS;
+    return null;
   }
 }
 
-function saveOpenSections() {
+function saveActiveSection(sectionId) {
   try {
-    localStorage.setItem(SECTION_STORAGE_KEY, JSON.stringify(Array.from(OPEN_SECTIONS)));
+    localStorage.setItem(ACTIVE_SECTION_STORAGE_KEY, sectionId);
   } catch (e) { /* storage blocked */ }
 }
 
-function applySectionState(sectionId) {
-  const section = document.getElementById(sectionId);
-  if (!section) return;
-  const open = OPEN_SECTIONS.has(sectionId);
-  section.classList.toggle('is-open', open);
-  const toggle = section.querySelector('.panel-toggle');
-  if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-  const content = section.querySelector('.panel-collapse');
-  if (content) content.hidden = !open;
+function resolveInitialSection() {
+  return getHashSectionId() || readSavedActiveSection() || DEFAULT_ACTIVE_SECTION;
 }
 
-function updateToggleAllBtn() {
-  const btn = document.getElementById('toggle-all-sections-btn');
-  if (!btn) return;
-  const allOpen = ALL_SECTION_IDS.every(id => OPEN_SECTIONS.has(id));
-  btn.textContent = allOpen ? '全部收起' : '全部展开';
+function setSectionNavDirty(sectionId, dirty) {
+  const link = document.querySelector(`#section-nav a[href="#${sectionId}"]`);
+  if (!link) return;
+  const isDirty = !!dirty;
+  link.classList.toggle('is-dirty', isDirty);
+  const dot = link.querySelector('.nav-dirty-dot');
+  if (dot) dot.hidden = !isDirty;
 }
 
-function setSectionOpen(sectionId, open, persist = true) {
-  if (!ALL_SECTION_IDS.includes(sectionId)) return;
-  if (open) OPEN_SECTIONS.add(sectionId);
-  else OPEN_SECTIONS.delete(sectionId);
-  applySectionState(sectionId);
-  updateToggleAllBtn();
-  if (persist) saveOpenSections();
-  updateSectionNav();
+function scrollActiveNavIntoView(smooth = true) {
+  const nav = document.getElementById('section-nav');
+  if (!nav || !nav.offsetParent || nav.scrollWidth <= nav.clientWidth) return;
+  const activeLink = nav.querySelector('a.active');
+  if (!activeLink) return;
+  const targetLeft = Math.max(0, activeLink.offsetLeft - nav.clientWidth / 2 + activeLink.offsetWidth / 2);
+  nav.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' });
 }
 
-function openHashSection(scroll = true) {
-  const id = (location.hash || '').replace(/^#/, '');
-  if (!ALL_SECTION_IDS.includes(id)) return;
-  setSectionOpen(id, true);
-  ACTIVE_NAV_OVERRIDE = id;
-  if (scroll) {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+function scrollToActiveSectionIfNeeded() {
+  const sectionsBox = document.querySelector('.admin-sections');
+  if (!sectionsBox) return;
+  const rootStyle = getComputedStyle(document.documentElement);
+  const navH = parseFloat(rootStyle.getPropertyValue('--nav-h')) || 0;
+  const subnavH = parseFloat(rootStyle.getPropertyValue('--subnav-h')) || 0;
+  const stickyOffset = navH + subnavH + 12;
+  const top = sectionsBox.getBoundingClientRect().top;
+  if (top < stickyOffset) {
+    const targetY = Math.max(0, window.scrollY + top - stickyOffset);
+    window.scrollTo({ top: targetY, behavior: 'smooth' });
   }
-  updateSectionNav();
 }
 
-function initCollapsibleSections() {
-  OPEN_SECTIONS = new Set(readSavedOpenSections());
-  ALL_SECTION_IDS.forEach(applySectionState);
-  updateToggleAllBtn();
+function setActiveSection(sectionId, options) {
+  if (!ALL_SECTION_IDS.includes(sectionId)) return;
+  const opts = Object.assign({
+    historyMode: 'push',
+    persist: true,
+    scroll: false,
+    scrollNav: true,
+    smoothNav: true,
+  }, options || {});
 
-  if (SECTIONS_BOUND) return;
-  SECTIONS_BOUND = true;
+  ACTIVE_SECTION = sectionId;
 
   ALL_SECTION_IDS.forEach(id => {
     const section = document.getElementById(id);
-    const toggle = section && section.querySelector('.panel-toggle');
-    if (!toggle) return;
-    toggle.addEventListener('click', () => {
-      ACTIVE_NAV_OVERRIDE = null;
-      setSectionOpen(id, !OPEN_SECTIONS.has(id));
-    });
+    if (section) section.hidden = (id !== sectionId);
   });
 
-  const toggleAllBtn = document.getElementById('toggle-all-sections-btn');
-  if (toggleAllBtn) {
-    toggleAllBtn.addEventListener('click', () => {
-      const allOpen = ALL_SECTION_IDS.every(id => OPEN_SECTIONS.has(id));
-      OPEN_SECTIONS = allOpen ? new Set() : new Set(ALL_SECTION_IDS);
-      ALL_SECTION_IDS.forEach(applySectionState);
-      updateToggleAllBtn();
-      saveOpenSections();
-      ACTIVE_NAV_OVERRIDE = null;
-      updateSectionNav();
+  const nav = document.getElementById('section-nav');
+  if (nav) {
+    nav.querySelectorAll('a[href^="#"]').forEach(link => {
+      const on = link.getAttribute('href') === '#' + sectionId;
+      link.classList.toggle('active', on);
+      if (on) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     });
   }
+
+  if (opts.persist) saveActiveSection(sectionId);
+
+  try {
+    if (opts.historyMode === 'push') {
+      if (location.hash !== '#' + sectionId && history.pushState) {
+        history.pushState({ section: sectionId }, '', '#' + sectionId);
+      }
+    } else if (opts.historyMode === 'replace') {
+      if (history.replaceState) {
+        history.replaceState({ section: sectionId }, '', '#' + sectionId);
+      }
+    }
+  } catch (e) { /* history API restricted */ }
+
+  if (opts.scrollNav) scrollActiveNavIntoView(opts.smoothNav);
+  if (opts.scroll) scrollToActiveSectionIfNeeded();
+}
+
+function syncSectionFromLocation() {
+  const adminView = document.getElementById('admin-view');
+  if (!adminView || adminView.style.display === 'none') return;
+  const id = getHashSectionId() || readSavedActiveSection() || DEFAULT_ACTIVE_SECTION;
+  setActiveSection(id, { historyMode: 'none', persist: true, scroll: true, scrollNav: true });
+}
+
+function initSectionNavigation() {
+  const initialId = resolveInitialSection();
+  setActiveSection(initialId, {
+    historyMode: 'replace',
+    persist: true,
+    scroll: false,
+    scrollNav: true,
+    smoothNav: false,
+  });
+
+  if (SECTIONS_BOUND) return;
+  SECTIONS_BOUND = true;
 
   document.querySelectorAll('#section-nav a[href^="#"]').forEach(link => {
     link.addEventListener('click', e => {
       const id = link.getAttribute('href').slice(1);
       if (!ALL_SECTION_IDS.includes(id)) return;
       e.preventDefault();
-      setSectionOpen(id, true);
-      ACTIVE_NAV_OVERRIDE = id;
-      if (history.replaceState) history.replaceState(null, '', '#' + id);
-      const target = document.getElementById(id);
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      updateSectionNav();
+      setActiveSection(id, { historyMode: 'push', persist: true, scroll: true, scrollNav: true });
     });
   });
 
-  window.addEventListener('hashchange', () => openHashSection(true));
+  window.addEventListener('hashchange', syncSectionFromLocation);
+  window.addEventListener('popstate', syncSectionFromLocation);
+  window.addEventListener('resize', () => scrollActiveNavIntoView(false));
 }
 
-function updateSectionNav() {
-  const nav = document.getElementById('section-nav');
-  if (!nav || !nav.offsetParent) return;   // admin view hidden (logged out)
-  const links = [...nav.querySelectorAll('a[href^="#"]')];
-  const sections = links.map(a => document.getElementById(a.getAttribute('href').slice(1))).filter(Boolean);
-  if (!sections.length) return;
-  let current = ACTIVE_NAV_OVERRIDE || sections[0].id;
-  if (!ACTIVE_NAV_OVERRIDE) {
-    // A section counts as current once its top passes just under the sticky
-    // chrome; at the very bottom of a scrollable page the last one wins, since
-    // short final sections can never scroll that far up.
-    const line = parseFloat(getComputedStyle(sections[0]).scrollMarginTop) + 24;
-    sections.forEach(s => { if (s.getBoundingClientRect().top <= line) current = s.id; });
-    const doc = document.documentElement;
-    if (window.scrollY > 4 && doc.scrollHeight > window.innerHeight + 20
-        && window.innerHeight + window.scrollY >= doc.scrollHeight - 4) {
-      current = sections[sections.length - 1].id;
-    }
-  }
-  links.forEach(a => {
-    const on = a.getAttribute('href') === '#' + current;
-    if (on && !a.classList.contains('active') && nav.scrollWidth > nav.clientWidth) {
-      // Phone chip row: keep the active chip in view without moving the page.
-      nav.scrollTo({ left: a.offsetLeft - nav.clientWidth / 2 + a.offsetWidth / 2, behavior: 'smooth' });
-    }
-    a.classList.toggle('active', on);
-  });
-}
-
-let sectionNavFrame = null;
-let scrollClearTimer = null;
-window.addEventListener('scroll', () => {
-  if (ACTIVE_NAV_OVERRIDE) {
-    clearTimeout(scrollClearTimer);
-    scrollClearTimer = setTimeout(() => { ACTIVE_NAV_OVERRIDE = null; }, 400);
-  }
-  if (sectionNavFrame) return;
-  sectionNavFrame = requestAnimationFrame(() => { sectionNavFrame = null; updateSectionNav(); });
-}, { passive: true });
-window.addEventListener('resize', updateSectionNav);
-
-boot().then(updateSectionNav);
+boot();
 </script>
 </body>
 </html>
