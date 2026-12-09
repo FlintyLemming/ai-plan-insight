@@ -384,6 +384,38 @@ async def restore_usage_source_stale(source_id: str):
     return {"ok": True}
 
 
+@protected.post("/usage-sources/{source_id}/hide")
+async def hide_usage_source(source_id: str):
+    """Hide a retired usage-reporting machine without affecting historical data."""
+    try:
+        with closing_conn() as conn:
+            found = usage_store.hide_source(
+                conn, source_id, datetime.now().astimezone().isoformat()
+            )
+            conn.commit()
+    except Exception as e:
+        logger.error("admin hide source failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    if not found:
+        raise HTTPException(status_code=404, detail=f"上报来源 {source_id} 不存在")
+    return {"ok": True}
+
+
+@protected.post("/usage-sources/{source_id}/unhide")
+async def unhide_usage_source(source_id: str):
+    """Restore a previously hidden usage-reporting machine."""
+    try:
+        with closing_conn() as conn:
+            found = usage_store.unhide_source(conn, source_id)
+            conn.commit()
+    except Exception as e:
+        logger.error("admin unhide source failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    if not found:
+        raise HTTPException(status_code=404, detail=f"上报来源 {source_id} 不存在")
+    return {"ok": True}
+
+
 # ── agent distribution & enrollment ───────────────────────────
 
 def _get_agent_release_service() -> agent_releases.AgentReleaseService:

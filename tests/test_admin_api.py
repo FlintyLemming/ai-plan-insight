@@ -135,6 +135,8 @@ class TestAuthGate:
         ("get", "/api/admin/usage-sources"),
         ("post", "/api/admin/usage-sources/m1/dismiss-stale"),
         ("post", "/api/admin/usage-sources/m1/restore-stale"),
+        ("post", "/api/admin/usage-sources/m1/hide"),
+        ("post", "/api/admin/usage-sources/m1/unhide"),
     ])
     def test_requires_login(self, client, method, path):
         # httpx's get/delete take no body, so only send one where it is legal.
@@ -448,6 +450,74 @@ class TestUsageSources:
     def test_dismiss_and_restore_unknown_source_return_404(self, admin):
         assert admin.post("/api/admin/usage-sources/ghost/dismiss-stale").status_code == 404
         assert admin.post("/api/admin/usage-sources/ghost/restore-stale").status_code == 404
+
+    def test_hide_and_unhide_endpoints(self, admin, db):
+        today = datetime.now(UTC8).date().isoformat()
+        stale_at = (datetime.now(UTC8) - timedelta(hours=30)).isoformat()
+        with closing(sqlite3.connect(db)) as conn:
+            usage_store.upsert_points(
+                conn,
+                "dev-old",
+                "退役机",
+                [{"date": today, "model_id": "gpt-5", "input_tokens": 600, "output_tokens": 400}],
+                reported_at=today,
+                now=stale_at,
+            )
+            conn.commit()
+
+        before_usage = admin.get("/api/usage/timeseries?days=30").json()
+        assert before_usage["models"]
+        src = admin.get("/api/admin/usage-sources").json()["sources"][0]
+        assert src["hidden"] is False
+        assert src["hidden_at"] is None
+        assert [s["source_id"] for s in admin.get("/api/sources/stale").json()] == ["dev-old"]
+
+        resp = admin.post("/api/admin/usage-sources/dev-old/hide")
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True}
+        src = admin.get("/api/admin/usage-sources").json()["sources"][0]
+        assert src["hidden"] is True
+        assert src["hidden_at"] is not None
+        assert admin.get("/api/sources/stale").json() == []
+        # Hiding does not alter usage statistics.
+        after_usage = admin.get("/api/usage/timeseries?days=30").json()
+        assert after_usage["days"] == before_usage["days"]
+        assert after_usage["models"] == before_usage["models"]
+
+        resp = admin.post("/api/admin/usage-sources/dev-old/unhide")
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True}
+        src = admin.get("/api/admin/usage-sources").json()["sources"][0]
+        assert src["hidden"] is False
+        assert src["hidden_at"] is None
+        assert [s["source_id"] for s in admin.get("/api/sources/stale").json()] == ["dev-old"]
+
+    def test_hide_and_unhide_unknown_source_return_404(self, admin):
+        r_hide = admin.post("/api/admin/usage-sources/ghost/hide")
+        assert r_hide.status_code == 404
+        assert r_hide.json()["detail"] == "上报来源 ghost 不存在"
+        r_unhide = admin.post("/api/admin/usage-sources/ghost/unhide")
+        assert r_unhide.status_code == 404
+        assert r_unhide.json()["detail"] == "上报来源 ghost 不存在"
+
+    def test_report_auto_unhides_hidden_source(self, admin, db):
+        stale_at = (datetime.now(UTC8) - timedelta(hours=30)).isoformat()
+        with closing(sqlite3.connect(db)) as conn:
+            usage_store.upsert_points(conn, "dev-back", "回归机", [], now=stale_at)
+            conn.commit()
+
+        assert admin.post("/api/admin/usage-sources/dev-back/hide").status_code == 200
+        assert admin.get("/api/admin/usage-sources").json()["sources"][0]["hidden"] is True
+
+        resp = admin.post(
+            "/api/usage/report",
+            json={"source_id": "dev-back", "source_label": "回归机", "points": []},
+            headers={"Authorization": "Bearer s3cret-token"},
+        )
+        assert resp.status_code == 200
+        src = admin.get("/api/admin/usage-sources").json()["sources"][0]
+        assert src["hidden"] is False
+        assert src["hidden_at"] is None
 
 
 class TestAliases:
