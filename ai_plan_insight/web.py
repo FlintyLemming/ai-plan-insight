@@ -3,7 +3,7 @@ import logging
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager, closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -557,7 +557,13 @@ async def dismiss_migration_notice():
     return {"ok": True}
 
 
-def build_timeseries_response(rows: list, range_days: int, price_of=None) -> UsageTimeseriesResponse:
+def build_timeseries_response(
+    rows: list,
+    range_days: int,
+    price_of=None,
+    *,
+    end_date: date | None = None,
+) -> UsageTimeseriesResponse:
     """Turn alias-resolved store rows into the chart payload.
 
     `rows` are `usage_store.TimeseriesRow` (already aliased + cross-source
@@ -625,8 +631,7 @@ def build_timeseries_response(rows: list, range_days: int, price_of=None) -> Usa
     # "暂无用量数据" empty state rather than a flat chart.)
     dates_out: list[str] = []
     if by_date:
-        today = datetime.now(usage_store.UTC8).date()
-        start = today - timedelta(days=range_days - 1)
+        start, _ = usage_store.timeseries_date_bounds(range_days, end_date)
         span = {(start + timedelta(days=i)).isoformat() for i in range(range_days)}
         dates_out = sorted(span | by_date.keys())
 
@@ -735,15 +740,20 @@ async def usage_timeseries(
     exclude_source_id: Annotated[list[str] | None, Query()] = None,
 ):
     days = days if days in (7, 30, 90) else 90
+    end_date = datetime.now(usage_store.UTC8).date()
     cfg = _config_service.get().config if _config_service is not None else None
     alias_lookup = cfg.alias_lookup if cfg is not None else {}
     try:
         with closing(_usage_conn()) as conn:
             conn.execute("BEGIN")
             rows = usage_store.query_timeseries(
-                conn, days, alias_lookup, exclude_source_ids=exclude_source_id or (),
+                conn,
+                days,
+                alias_lookup,
+                exclude_source_ids=exclude_source_id or (),
+                end_date=end_date,
             )
-            sources = usage_store.list_timeseries_sources(conn)
+            sources = usage_store.list_timeseries_sources(conn, days, end_date=end_date)
     except Exception as e:
         logger.error("usage timeseries failed: %s", e)
         return UsageTimeseriesResponse(
@@ -760,7 +770,7 @@ async def usage_timeseries(
         # an admin-page save takes effect on the next refresh.
         overrides = pricing.overrides_from_config(cfg.model_prices) if cfg else {}
         price_of = pricing.with_overrides(_pricing_service.price_for, overrides)
-    response = build_timeseries_response(rows, days, price_of)
+    response = build_timeseries_response(rows, days, price_of, end_date=end_date)
     response.sources = [
         UsageTimeseriesSource(source_id=source_id, label=label)
         for source_id, label in sources

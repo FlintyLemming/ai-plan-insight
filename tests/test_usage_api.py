@@ -204,37 +204,54 @@ def test_timeseries_aggregates_across_sources_and_applies_alias(usage_db, monkey
     assert body["models"][0]["color"]
 
 
-def test_timeseries_excludes_selected_sources_and_keeps_device_options(usage_db):
+def test_timeseries_lists_devices_with_usage_in_the_selected_range(usage_db):
     from contextlib import closing
 
     client = TestClient(web.app)
     _seed_two_sources(client)
     legacy_source = "旧设备, 备用&测试"
-    old_date = (datetime.now(UTC8).date() - timedelta(days=20)).isoformat()
+    today = datetime.now(UTC8).date()
+    old_date = (today - timedelta(days=29)).isoformat()
+    future_date = (today + timedelta(days=1)).isoformat()
     with closing(sqlite3.connect(usage_db)) as conn, conn:
         usage_store.set_source_label(conn, "m2", "工作电脑")
         usage_store.hide_source(conn, "m2", datetime.now(UTC8).isoformat())
         conn.execute("INSERT INTO source (source_id) VALUES (?)", ("subscription-stub",))
+        usage_store.upsert_points(conn, "no-points", [])
+        usage_store.upsert_points(conn, "zero-only", [
+            {"date": TODAY, "model_id": "zero-model", "input_tokens": 0, "output_tokens": 0},
+        ])
+        usage_store.upsert_points(conn, "future-only", [
+            {"date": future_date, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 0},
+        ])
         conn.execute(
             "INSERT INTO usage_point "
-            "(date, source_id, model_id, input_tokens, output_tokens, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (old_date, legacy_source, "glm-5.2", 50, 25, old_date),
+            "(date, source_id, model_id, input_tokens, output_tokens, reasoning_tokens, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (old_date, legacy_source, "glm-5.2", 0, 0, 75, old_date),
         )
 
     resp = client.get("/api/usage/timeseries", params={"days": 7})
     assert resp.status_code == 200
     body = resp.json()
+    assert len(body["days"]) == 7
+    assert body["days"][-1]["date"] == TODAY
     assert body["all_models"][0]["grand_total"] == 4500
-    sources = [
+    recent_sources = [
         {"source_id": "m1", "label": None},
         {"source_id": "m2", "label": "工作电脑"},
-        {"source_id": legacy_source, "label": None},
     ]
-    assert body["sources"] == sources
+    assert body["sources"] == recent_sources
 
     resp = client.get("/api/usage/timeseries", params={"days": 30})
-    assert resp.json()["all_models"][0]["grand_total"] == 4575
+    body = resp.json()
+    sources = [*recent_sources, {"source_id": legacy_source, "label": None}]
+    assert body["sources"] == sources
+    assert body["days"][0]["date"] == old_date
+    assert body["all_models"][0]["grand_total"] == 4575
+
+    resp = client.get("/api/usage/timeseries", params={"days": 90})
+    assert resp.json()["sources"] == sources
 
     resp = client.get(
         "/api/usage/timeseries",

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -233,12 +233,25 @@ class TimeseriesRow:
     )
 
 
+_TIMESERIES_USAGE_CONDITION = """
+date BETWEEN ? AND ?
+AND (input_tokens > 0 OR output_tokens > 0 OR cache_read_tokens > 0
+     OR cache_write_tokens > 0 OR reasoning_tokens > 0)
+"""
+
+
+def timeseries_date_bounds(days: int, end_date: date | None = None) -> tuple[date, date]:
+    end_date = end_date or datetime.now(UTC8).date()
+    return end_date - timedelta(days=days - 1), end_date
+
+
 def query_timeseries(
     conn: sqlite3.Connection,
     days: int,
     alias_lookup: dict[str, str],
     *,
     exclude_source_ids: Sequence[str] = (),
+    end_date: date | None = None,
 ) -> list[TimeseriesRow]:
     """Return alias-resolved, cross-source SUMmed rows for the last `days` days.
 
@@ -249,8 +262,7 @@ def query_timeseries(
     `total` is the sum of all five token categories (input + output +
     cache_read + cache_write + reasoning), matching tokscale's totalTokens.
     """
-    today = datetime.now(UTC8).date()
-    start = today - timedelta(days=days - 1)
+    start, end = timeseries_date_bounds(days, end_date)
     source_filter = ""
     if exclude_source_ids:
         placeholders = ", ".join("?" for _ in exclude_source_ids)
@@ -259,10 +271,10 @@ def query_timeseries(
         "SELECT date, model_id, "
         "SUM(input_tokens), SUM(output_tokens), "
         "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
-        "FROM usage_point WHERE date >= ? "
+        f"FROM usage_point WHERE {_TIMESERIES_USAGE_CONDITION} "
         f"{source_filter}"
         "GROUP BY date, model_id ORDER BY date, model_id",
-        (start.isoformat(), *exclude_source_ids),
+        (start.isoformat(), end.isoformat(), *exclude_source_ids),
     )
     agg: dict[tuple[str, str], dict[str, Any]] = {}
     for d, model_id, in_tok, out_tok, cr_tok, cw_tok, rs_tok in cur.fetchall():
@@ -320,15 +332,21 @@ def query_timeseries(
     return rows
 
 
-def list_timeseries_sources(conn: sqlite3.Connection) -> list[tuple[str, str | None]]:
-    """List device IDs and labels independently of the selected date range."""
+def list_timeseries_sources(
+    conn: sqlite3.Connection,
+    days: int,
+    *,
+    end_date: date | None = None,
+) -> list[tuple[str, str | None]]:
+    """List devices with usage in the selected date range, including excluded devices."""
+    start, end = timeseries_date_bounds(days, end_date)
     return conn.execute(
         "WITH devices AS ("
-        "    SELECT source_id FROM source WHERE last_seen IS NOT NULL"
-        "    UNION SELECT source_id FROM usage_point"
+        f"    SELECT DISTINCT source_id FROM usage_point WHERE {_TIMESERIES_USAGE_CONDITION}"
         ") "
         "SELECT devices.source_id, source.label FROM devices "
-        "LEFT JOIN source USING (source_id) ORDER BY devices.source_id"
+        "LEFT JOIN source USING (source_id) ORDER BY devices.source_id",
+        (start.isoformat(), end.isoformat()),
     ).fetchall()
 
 

@@ -871,10 +871,9 @@
   .usage-source-chip, .usage-source-reset {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    min-height: 36px;
+    min-height: 28px;
     max-width: 100%;
-    padding: 6px 10px;
+    padding: 4px 10px;
     border: 1px solid var(--hairline-strong);
     border-radius: var(--rounded-md);
     background: transparent;
@@ -887,18 +886,11 @@
   .usage-source-chip:hover, .usage-source-reset:hover {
     background: var(--canvas-soft);
   }
-  .usage-source-dot {
-    flex: 0 0 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: var(--source-color);
-  }
   .usage-source-name { overflow-wrap: anywhere; }
   .usage-source-chip[aria-pressed="false"] {
     border-style: dashed;
     color: var(--body);
   }
-  .usage-source-chip[aria-pressed="false"] .usage-source-dot { opacity: 0.4; }
   .usage-source-chip[aria-pressed="false"] .usage-source-name { text-decoration: line-through; }
   .usage-source-reset {
     border-color: transparent;
@@ -908,9 +900,6 @@
     background: transparent;
     color: var(--muted);
     cursor: default;
-  }
-  @media (pointer: coarse) {
-    .usage-source-chip, .usage-source-reset { min-height: 44px; }
   }
   #usage-chart-container { position: relative; width: 100%; }
   .usage-axis { stroke: var(--hairline-strong); stroke-width: 1; }
@@ -1447,6 +1436,7 @@ function syncUsageRangePills(range) {
 }
 
 function applyUsageRange(range) {
+  if (range !== usageRange) usageSourceFilters.hidden = true;
   usageRange = range;
   tableCurrentPage = 1;
   localStorage.setItem(RANGE_KEY, String(range));
@@ -1503,12 +1493,11 @@ function syncUsageSourceFilters() {
 
 function renderUsageSourceFilters(sources) {
   if (!Array.isArray(sources)) return;
-  const buttonsHtml = sources.map(({ source_id, label }, index) => {
+  const buttonsHtml = sources.map(({ source_id, label }) => {
     const id = escapeHtml(source_id);
     const name = escapeHtml(label || source_id);
-    const color = seriesColor(USAGE_COLORS[index % USAGE_COLORS.length]);
-    return `<button type="button" class="usage-source-chip" data-source-id="${id}" title="${id}" style="--source-color:${color}">
-      <span class="usage-source-dot" aria-hidden="true"></span><span class="usage-source-name">${name}</span>
+    return `<button type="button" class="usage-source-chip" data-source-id="${id}" title="${id}">
+      <span class="usage-source-name">${name}</span>
     </button>`;
   }).join('');
   if (buttonsHtml !== usageSourceButtonsHtml) {
