@@ -1,7 +1,82 @@
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
+
 INDEX_HTML = Path(__file__).resolve().parents[1] / "ai_plan_insight" / "index.html"
+NODE = shutil.which("node")
+
+USAGE_TOOLTIP_RUNNER = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const elements = new Map();
+function makeRect(idx) {
+  return {
+    listeners: {},
+    getAttribute(name) { return name === 'data-idx' ? String(idx) : null; },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+  };
+}
+function element(id) {
+  if (!elements.has(id)) elements.set(id, {
+    id, hidden: false, style: {}, dataset: {}, attributes: {}, listeners: {},
+    innerHTML: '', clientWidth: 1000, offsetWidth: 320, offsetHeight: 120,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    getAttribute(name) { return this.attributes[name]; },
+    querySelectorAll(selector) {
+      if (id === 'usage-svg' && selector === '.usage-hover') {
+        const html = element('usage-chart-container').innerHTML || '';
+        const matches = [...html.matchAll(/class="usage-hover"\s+data-idx="(\d+)"/g)];
+        this._hoverRects = matches.map(m => makeRect(Number(m[1])));
+        return this._hoverRects;
+      }
+      return [];
+    },
+    querySelector() { return null; },
+    closest() { return null; },
+    contains() { return false; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 1000, height: 400 }; },
+  });
+  return elements.get(id);
+}
+const document = element('document');
+document.getElementById = element;
+document.visibilityState = 'visible';
+const window = element('window');
+window.innerWidth = 1280;
+window.innerHeight = 800;
+const context = vm.createContext({
+  document, window, Date, Intl, URLSearchParams,
+  location: { search: '', pathname: '/' }, history: { replaceState() {} },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {},
+  fetch() { return new Promise(() => {}); },
+  fixture: input.fixture, element,
+});
+vm.runInContext(input.script, context);
+const result = vm.runInContext(input.expression, context);
+process.stdout.write(JSON.stringify(result));
+"""
+
+
+def run_usage_js(expression: str, fixture=None):
+    source = read_index()
+    script = re.findall(r"<script>([\s\S]*?)</script>", source)[-1]
+    proc = subprocess.run(
+        [NODE, "-e", USAGE_TOOLTIP_RUNNER],
+        input=json.dumps({"script": script, "expression": expression, "fixture": fixture}),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    return json.loads(proc.stdout)
 
 
 def read_index() -> str:
@@ -260,3 +335,137 @@ def test_init_tabs_runs_after_state_declarations_and_preserves_table_page():
     start = h.index("function applyUsageRange")
     range_fn = h[start:h.index("}", start) + 1]
     assert "tableCurrentPage = 1;" in range_fn
+
+
+def test_usage_tooltip_header_styles_align_date_and_total():
+    h = read_index()
+    date_rule = re.search(r"\.usage-tooltip-date\s*\{([^}]*)\}", h, re.DOTALL)
+    total_rule = re.search(r"\.usage-tooltip-total\s*\{([^}]*)\}", h, re.DOTALL)
+    assert date_rule is not None
+    assert "display: flex;" in date_rule.group(1)
+    assert "justify-content: space-between;" in date_rule.group(1)
+    assert total_rule is not None
+    assert "font-variant-numeric: tabular-nums;" in total_rule.group(1)
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_usage_tooltip_shows_daily_total_next_to_date():
+    fixture = {
+        "range_days": 7,
+        "days": [
+            {"date": "2026-12-10", "models": []},
+            {
+                "date": "2026-12-11",
+                "models": [
+                    {
+                        "label": "其他",
+                        "raw_ids": ["other"],
+                        "input_tokens": 2_980_000,
+                        "output_tokens": 80_000,
+                        "cache_read_tokens": 20_490_000,
+                        "cache_write_tokens": 0,
+                        "reasoning_tokens": 10_000,
+                        "total": 23_560_000,
+                    },
+                    {
+                        "label": "deepseek-v4.1-flash-1017",
+                        "raw_ids": ["deepseek-v4.1-flash-1017"],
+                        "input_tokens": 2_790_000,
+                        "output_tokens": 1_770_000,
+                        "cache_read_tokens": 511_460_000,
+                        "cache_write_tokens": 800_000,
+                        "reasoning_tokens": 50_000,
+                        "total": 516_880_000,
+                    },
+                    {
+                        "label": "gemini-4-neon",
+                        "raw_ids": ["gemini-4-neon"],
+                        "input_tokens": 5_060_000,
+                        "output_tokens": 200_000,
+                        "cache_read_tokens": 73_430_000,
+                        "cache_write_tokens": 0,
+                        "reasoning_tokens": 200_000,
+                        "total": 78_890_000,
+                    },
+                    {
+                        "label": "gpt-6.2-sol",
+                        "raw_ids": ["gpt-6.2-sol"],
+                        "input_tokens": 13_330_000,
+                        "output_tokens": 530_000,
+                        "cache_read_tokens": 254_870_000,
+                        "cache_write_tokens": 0,
+                        "reasoning_tokens": 120_000,
+                        "total": 268_850_000,
+                    },
+                ],
+            },
+        ],
+        "models": [
+            {"label": "deepseek-v4.1-flash-1017", "color": "#eda100", "grand_total": 516_880_000, "share_pct": 58.2},
+            {"label": "gpt-6.2-sol", "color": "#008300", "grand_total": 268_850_000, "share_pct": 30.3},
+            {"label": "gemini-4-neon", "color": "#2a78d6", "grand_total": 78_890_000, "share_pct": 8.9},
+            {"label": "其他", "color": "#a09c92", "grand_total": 23_560_000, "share_pct": 2.6},
+        ],
+        "all_models": [],
+    }
+    tooltip_html = run_usage_js(
+        """(() => {
+          renderUsageChart(fixture);
+          const rects = element('usage-svg')._hoverRects;
+          rects[1].listeners.mousemove[0]({ clientX: 500, clientY: 180 });
+          return element('usage-tooltip').innerHTML;
+        })()""",
+        fixture,
+    )
+    header_match = re.search(r'<div class="usage-tooltip-date">([\s\S]*?)</div>', tooltip_html)
+    assert header_match is not None
+    header = header_match.group(1)
+    assert "12月11日" in header
+    assert '<span class="usage-tooltip-total">总计 888.18 M</span>' in header
+    assert "共 516.88 M" in tooltip_html
+    assert "共 23.56 M" in tooltip_html
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_usage_tooltip_omits_daily_total_on_empty_day():
+    fixture = {
+        "range_days": 7,
+        "days": [
+            {"date": "2026-12-10", "models": []},
+            {
+                "date": "2026-12-11",
+                "models": [
+                    {
+                        "label": "gpt-6.2-sol",
+                        "raw_ids": ["gpt-6.2-sol"],
+                        "input_tokens": 1_000_000,
+                        "output_tokens": 500_000,
+                        "cache_read_tokens": 0,
+                        "cache_write_tokens": 0,
+                        "reasoning_tokens": 0,
+                        "total": 1_500_000,
+                    },
+                ],
+            },
+        ],
+        "models": [
+            {"label": "gpt-6.2-sol", "color": "#008300", "grand_total": 1_500_000, "share_pct": 100.0},
+        ],
+        "all_models": [],
+    }
+    tooltip_html = run_usage_js(
+        """(() => {
+          renderUsageChart(fixture);
+          const rects = element('usage-svg')._hoverRects;
+          rects[0].listeners.mousemove[0]({ clientX: 200, clientY: 180 });
+          return element('usage-tooltip').innerHTML;
+        })()""",
+        fixture,
+    )
+    header_match = re.search(r'<div class="usage-tooltip-date">([\s\S]*?)</div>', tooltip_html)
+    assert header_match is not None
+    header = header_match.group(1)
+    assert "12月10日" in header
+    assert "usage-tooltip-total" not in header
+    assert "总计" not in header
+    assert "无用量" in tooltip_html

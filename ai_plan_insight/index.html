@@ -1012,7 +1012,19 @@
     z-index: 20;
     display: none;
   }
-  .usage-tooltip-date { font-weight: 600; margin-bottom: 4px; color: var(--ink); }
+  .usage-tooltip-date {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.85rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+    color: var(--ink);
+  }
+  .usage-tooltip-total {
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
   .usage-tooltip-row {
     display: flex;
     justify-content: space-between;
@@ -1700,6 +1712,7 @@ function renderUsageChart(data) {
   function showUsageTooltipForDay(idx, clientX, clientY) {
     if (idx < 0 || idx >= days.length) { hideUsageTooltip(); return; }
     const day = days[idx];
+    const dayTotal = dailyTotals[idx] || 0;
     const rows = day.models
       .filter(m => m.total > 0)
       .map(m => `<div class="usage-tooltip-row">
@@ -1709,7 +1722,10 @@ function renderUsageChart(data) {
     // Days with no usage still get a slot on the axis, so the tooltip has to
     // say so instead of showing a bare date with no rows under it.
     const body = rows || '<div class="usage-tooltip-row"><span class="usage-tooltip-tokens">无用量</span></div>';
-    tooltip.innerHTML = `<div class="usage-tooltip-date">${formatUsageDate(day.date)}</div>${body}`;
+    const totalHtml = dayTotal > 0
+      ? `<span class="usage-tooltip-total">总计 ${formatTokens(dayTotal)}</span>`
+      : '';
+    tooltip.innerHTML = `<div class="usage-tooltip-date"><span>${formatUsageDate(day.date)}</span>${totalHtml}</div>${body}`;
     const cr = container.getBoundingClientRect();
     let left = clientX - cr.left;
     // Clamp tooltip within container horizontally on narrow screens
