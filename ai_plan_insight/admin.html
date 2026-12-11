@@ -813,6 +813,17 @@
   td.actions .row { justify-content: flex-end; flex-wrap: nowrap; }
 
   /* ---- Usage reporting machines detail drawer ---- */
+  tr[data-usage-source] { cursor: pointer; }
+  button.source-name-toggle {
+    display: block;
+    height: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+  }
   tr.source-detail-row td {
     background: var(--canvas-soft);
     padding: 16px 16px 18px;
@@ -1345,7 +1356,7 @@
             </div>
             <div class="panel-intro">
               <p class="section-desc">
-                通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警，点「详情」可查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型；不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。
+                通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警。点击设备行可展开或收起详情，查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型。不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。
               </p>
             </div>
             <div class="price-toolbar" id="usage-sources-toolbar" style="display:none;">
@@ -2691,7 +2702,7 @@ function renderUsageSources() {
 
     const mainRow = `<tr class="${rowClass}" data-usage-source="${esc(s.source_id)}">
       <td>
-        <div class="inst-label">${esc(displayName)}</div>
+        <button type="button" class="inst-label source-name-toggle" aria-expanded="${expanded}">${esc(displayName)}</button>
         <div class="inst-id">${esc(idSub)}</div>
       </td>
       <td>${versionHtml}</td>
@@ -2707,7 +2718,6 @@ function renderUsageSources() {
       </td>
       <td>${rangeHtml}</td>
       <td class="actions"><div class="row">
-        <button type="button" class="link" data-source-detail="${esc(s.source_id)}">${expanded ? '收起' : '详情'}</button>
         ${alertAction}
         ${hideAction}
       </div></td>
@@ -2715,22 +2725,10 @@ function renderUsageSources() {
     return expanded ? mainRow + renderUsageSourceDetailRow(s) : mainRow;
   }).join('');
 
-  body.querySelectorAll('[data-source-detail]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.sourceDetail;
-      if (EXPANDED_USAGE_SOURCES.has(id)) EXPANDED_USAGE_SOURCES.delete(id);
-      else EXPANDED_USAGE_SOURCES.add(id);
-      renderUsageSources();
-    });
-  });
   body.querySelectorAll('[data-source-label]').forEach(form => {
     if (draftLabels.has(form.dataset.sourceLabel)) {
       form.elements.namedItem('label').value = draftLabels.get(form.dataset.sourceLabel);
     }
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      saveUsageSourceLabel(form);
-    });
   });
   body.querySelectorAll('[data-source-dismiss]').forEach(btn => {
     btn.addEventListener('click', () => dismissUsageSourceStale(btn.dataset.sourceDismiss, btn));
@@ -3885,6 +3883,31 @@ document.getElementById('usage-sources-refresh-btn').addEventListener('click', (
   clearUsageSourcesNotice();
   loadUsageSources();
   loadAgentSettings();
+});
+const usageSourcesBody = document.getElementById('usage-sources-body');
+usageSourcesBody.addEventListener('click', event => {
+  const row = event.target.closest('[data-usage-source]');
+  if (!row) return;
+  const toggle = row.querySelector('.source-name-toggle');
+  const button = event.target.closest('button');
+  if (button && button !== toggle) return;
+
+  const sourceId = row.dataset.usageSource;
+  if (EXPANDED_USAGE_SOURCES.has(sourceId)) {
+    row.nextElementSibling.remove();
+    EXPANDED_USAGE_SOURCES.delete(sourceId);
+    toggle.setAttribute('aria-expanded', 'false');
+  } else {
+    const source = USAGE_SOURCES.find(s => s.source_id === sourceId);
+    row.insertAdjacentHTML('afterend', renderUsageSourceDetailRow(source));
+    EXPANDED_USAGE_SOURCES.add(sourceId);
+    toggle.setAttribute('aria-expanded', 'true');
+  }
+});
+usageSourcesBody.addEventListener('submit', event => {
+  if (!event.target.matches('[data-source-label]')) return;
+  event.preventDefault();
+  saveUsageSourceLabel(event.target);
 });
 document.querySelectorAll('[data-source-filter]').forEach(btn => {
   btn.addEventListener('click', () => {
