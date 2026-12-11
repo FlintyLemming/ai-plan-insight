@@ -27,7 +27,6 @@ def test_usage_point_rejects_bad_date_format(bad_date):
 
 def test_report_request_defaults_optional_fields():
     r = UsageReportRequest(source_id="m1")
-    assert r.source_label is None
     assert r.points == []
 
 
@@ -59,7 +58,6 @@ def test_report_upserts_points_and_returns_count(usage_db):
     client = TestClient(web.app)
     resp = client.post("/api/usage/report", json={
         "source_id": "macbook-flinty",
-        "source_label": "MacBook Pro",
         "points": [
             {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 50},
             {"date": TODAY, "model_id": "claude-sonnet-4-5", "input_tokens": 80, "output_tokens": 30},
@@ -67,6 +65,20 @@ def test_report_upserts_points_and_returns_count(usage_db):
     })
     assert resp.status_code == 200
     assert resp.json() == {"ok": True, "upserted": 2, "dropped": 0}
+
+
+def test_legacy_report_label_is_ignored(usage_db):
+    client = TestClient(web.app)
+    report = {"source_id": "m1", "source_label": "Old agent label", "points": []}
+    assert client.post("/api/usage/report", json=report).status_code == 200
+    conn = sqlite3.connect(usage_db)
+    assert usage_store.list_usage_sources(conn)[0]["label"] is None
+    usage_store.set_source_label(conn, "m1", "Office")
+    conn.commit()
+
+    assert client.post("/api/usage/report", json=report).status_code == 200
+    assert usage_store.list_usage_sources(conn)[0]["label"] == "Office"
+    conn.close()
 
 
 def test_report_freezes_days_before_reported_at(usage_db):

@@ -878,6 +878,9 @@
     color: var(--ink);
     word-break: break-all;
   }
+  .source-label-editor { display: flex; align-items: center; gap: 8px; }
+  .source-label-editor input { min-width: 0; }
+  .source-label-editor button { flex-shrink: 0; }
   .source-top-models {
     display: flex;
     flex-wrap: wrap;
@@ -1757,8 +1760,8 @@
           <input id="enroll-source-id" class="mono" placeholder="留空默认使用设备主机名">
         </div>
         <div class="field">
-          <label for="enroll-source-label">显示名称（source_label，可选）</label>
-          <input id="enroll-source-label" placeholder="例如：办公室 MacBook">
+          <label for="enroll-source-label">新设备的初始显示名称（可选）</label>
+          <input id="enroll-source-label" maxlength="128" placeholder="例如：办公室 MacBook">
         </div>
       </div>
       <div class="panel-split">
@@ -2442,6 +2445,7 @@ async function loadUsageSources() {
 }
 
 function renderUsageSourceDetailRow(s) {
+  const labelInputId = 'source-label-' + encodeURIComponent(s.source_id);
   const authDetail = !s.last_auth_at
     ? '未记录'
     : `${s.auth_valid ? '已通过' : '未通过'}（${formatDateTime(s.last_auth_at)}）`;
@@ -2506,8 +2510,12 @@ function renderUsageSourceDetailRow(s) {
             <span class="source-meta-val mono">${esc(s.source_id)}</span>
           </div>
           <div class="source-meta-item">
-            <span class="source-meta-key">显示名称</span>
-            <span class="source-meta-val">${esc(s.label || '未设置')}</span>
+            <label class="source-meta-key" for="${labelInputId}">显示名称</label>
+            <form class="source-label-editor" data-source-label="${esc(s.source_id)}">
+              <input id="${labelInputId}" name="label" maxlength="128"
+                     value="${esc(s.label)}" placeholder="留空使用机器 ID">
+              <button type="submit">保存</button>
+            </form>
           </div>
           <div class="source-meta-item">
             <span class="source-meta-key">Agent 版本</span>
@@ -2608,6 +2616,11 @@ function renderUsageSources() {
   const latestAgentVer = getResolvedAgentVersion();
   const latestTokscaleVer = getResolvedTokscaleVersion();
 
+  const draftLabels = new Map();
+  body.querySelectorAll('[data-source-label]').forEach(form => {
+    const input = form.elements.namedItem('label');
+    if (input.value !== input.defaultValue) draftLabels.set(form.dataset.sourceLabel, input.value);
+  });
   body.innerHTML = visibleSources.map(s => {
     const expanded = EXPANDED_USAGE_SOURCES.has(s.source_id);
     const displayName = s.label || s.source_id;
@@ -2710,6 +2723,15 @@ function renderUsageSources() {
       renderUsageSources();
     });
   });
+  body.querySelectorAll('[data-source-label]').forEach(form => {
+    if (draftLabels.has(form.dataset.sourceLabel)) {
+      form.elements.namedItem('label').value = draftLabels.get(form.dataset.sourceLabel);
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      saveUsageSourceLabel(form);
+    });
+  });
   body.querySelectorAll('[data-source-dismiss]').forEach(btn => {
     btn.addEventListener('click', () => dismissUsageSourceStale(btn.dataset.sourceDismiss, btn));
   });
@@ -2722,6 +2744,30 @@ function renderUsageSources() {
   body.querySelectorAll('[data-source-unhide]').forEach(btn => {
     btn.addEventListener('click', () => setUsageSourceHidden(btn.dataset.sourceUnhide, false, btn));
   });
+}
+
+async function saveUsageSourceLabel(form) {
+  const sourceId = form.dataset.sourceLabel;
+  const input = form.elements.namedItem('label');
+  const label = input.value;
+  const button = form.querySelector('button');
+  const errEl = document.getElementById('usage-sources-error');
+  errEl.style.display = 'none';
+  clearUsageSourcesNotice();
+  button.disabled = true;
+  try {
+    await api('/api/admin/usage-sources/label', {
+      method: 'PUT',
+      body: { source_id: sourceId, label },
+    });
+    input.defaultValue = label;
+    await loadUsageSources();
+    showUsageSourcesNotice(`<span>已保存 <strong>${esc(sourceId)}</strong> 的显示名称</span>`);
+  } catch (e) {
+    button.disabled = false;
+    errEl.textContent = `保存显示名称失败：${e.message}`;
+    errEl.style.display = 'block';
+  }
 }
 
 async function setUsageSourceHidden(sourceId, hidden, btn) {

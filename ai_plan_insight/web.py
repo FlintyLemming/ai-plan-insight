@@ -270,7 +270,6 @@ async def report_usage(req: UsageReportRequest, request: Request):
             written, dropped = usage_store.upsert_points(
                 conn,
                 req.source_id,
-                req.source_label,
                 [p.model_dump() for p in req.points],
                 reported_at=req.reported_at,
                 last_ip=client_ip,
@@ -328,6 +327,7 @@ async def report_usage(req: UsageReportRequest, request: Request):
 class AgentEnrollRequest(BaseModel):
     token: str = Field(min_length=1)
     hostname: str | None = None
+    source_id: str | None = None
     platform: str | None = None
 
 
@@ -344,7 +344,9 @@ async def enroll_agent(req: AgentEnrollRequest, request: Request):
         raise HTTPException(status_code=429, detail="尝试过于频繁，请稍后再试")
 
     with closing(_usage_conn()) as conn:
-        status, preset = config_store.consume_enroll_token(conn, req.token)
+        status, source_id = config_store.consume_enroll_token(
+            conn, req.token, hostname=req.hostname, requested_source_id=req.source_id
+        )
         if status == "invalid":
             enroll_rate_limiter.record_failure(ip)
             raise HTTPException(status_code=401, detail="无效的安装凭证")
@@ -360,14 +362,10 @@ async def enroll_agent(req: AgentEnrollRequest, request: Request):
     base_url = agent_scripts.resolve_public_base_url(
         request, str(settings["public_base_url"])
     )
-    preset = preset or {}
-    source_id = preset.get("source_id") or config_store.sanitize_source_id(req.hostname)
-    source_label = preset.get("source_label")
     return {
         "insight_url": base_url,
         "auth_token": secret or None,
         "source_id": source_id,
-        "source_label": source_label,
         "manifest_url": f"{base_url}/api/agent/manifest.json",
         "auto_update": bool(settings["auto_update_enabled"]),
     }

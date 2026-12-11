@@ -127,6 +127,11 @@ class DisplaySettingsRequest(BaseModel):
     push_card_ttl_hours: float
 
 
+class UsageSourceLabelRequest(BaseModel):
+    source_id: str
+    label: str = Field(max_length=128)
+
+
 class TestConnectionRequest(BaseModel):
     type: str
     mode: str
@@ -350,6 +355,15 @@ async def list_usage_sources():
     except Exception as e:
         logger.error("admin usage sources failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@protected.put("/usage-sources/label")
+async def set_usage_source_label(req: UsageSourceLabelRequest):
+    with closing_conn() as conn:
+        if not usage_store.set_source_label(conn, req.source_id, req.label):
+            raise HTTPException(status_code=404, detail=f"上报来源 {req.source_id} 不存在")
+        conn.commit()
+    return {"ok": True}
 
 
 @protected.post("/usage-sources/{source_id}/dismiss-stale")

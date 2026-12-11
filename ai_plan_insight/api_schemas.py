@@ -209,7 +209,6 @@ class UsageReportRequest(BaseModel):
     but does not advance the freeze watermark.
     """
     source_id: str | None = None
-    source_label: str | None = None
     reported_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     agent_version: str | None = None
     tokscale_version: str | None = None

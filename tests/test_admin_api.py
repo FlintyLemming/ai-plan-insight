@@ -133,6 +133,7 @@ class TestAuthGate:
         ("post", "/api/admin/password"),
         ("get", "/api/admin/sources"),
         ("get", "/api/admin/usage-sources"),
+        ("put", "/api/admin/usage-sources/label"),
         ("post", "/api/admin/usage-sources/m1/dismiss-stale"),
         ("post", "/api/admin/usage-sources/m1/restore-stale"),
         ("post", "/api/admin/usage-sources/m1/hide"),
@@ -396,7 +397,6 @@ class TestUsageSources:
             "/api/usage/report",
             json={
                 "source_id": "workstation-1",
-                "source_label": "开发机",
                 "reported_at": today,
                 "points": [
                     {"date": today, "model_id": "glm-5.2", "input_tokens": 1000, "output_tokens": 500},
@@ -414,7 +414,7 @@ class TestUsageSources:
         assert len(body["sources"]) == 1
         src = body["sources"][0]
         assert src["source_id"] == "workstation-1"
-        assert src["label"] == "开发机"
+        assert src["label"] is None
         assert src["is_stale"] is False
         assert src["auth_valid"] is True
         assert src["last_ip"] == "203.0.113.42"
@@ -426,10 +426,32 @@ class TestUsageSources:
         assert src["total_tokens"] == 2000
         assert src["top_models"] == [{"label": "GLM 5.2", "tokens": 2000}]
 
+    def test_admin_can_rename_and_clear_while_legacy_agent_keeps_reporting(self, admin):
+        source_id = "lab/工作站"
+        headers = {"Authorization": "Bearer s3cret-token"}
+        report = {"source_id": source_id, "points": [], "source_label": "旧客户端名称"}
+        assert admin.post("/api/usage/report", json=report, headers=headers).status_code == 200
+
+        for label, expected in [("  开发机  ", "开发机"), ("", None)]:
+            resp = admin.put("/api/admin/usage-sources/label", json={"source_id": source_id, "label": label})
+            assert resp.status_code == 200
+            assert admin.post("/api/usage/report", json=report, headers=headers).status_code == 200
+            source = admin.get("/api/admin/usage-sources").json()["sources"][0]
+            assert source["source_id"] == source_id
+            assert source["label"] == expected
+
+    def test_renaming_unknown_source_or_push_stub_returns_404(self, admin, db):
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("INSERT INTO source (source_id, auth_valid) VALUES ('push-stub', 1)")
+            conn.commit()
+        for source_id in ("ghost", "push-stub"):
+            resp = admin.put("/api/admin/usage-sources/label", json={"source_id": source_id, "label": "开发机"})
+            assert resp.status_code == 404
+
     def test_dismiss_and_restore_stale_endpoints(self, admin, db):
         stale_at = (datetime.now(UTC8) - timedelta(hours=30)).isoformat()
         with closing(sqlite3.connect(db)) as conn:
-            usage_store.upsert_points(conn, "dev-offline", "离线机", [], now=stale_at)
+            usage_store.upsert_points(conn, "dev-offline", [], now=stale_at)
             conn.commit()
 
         assert admin.get("/api/admin/usage-sources").json()["sources"][0]["is_stale"] is True
@@ -458,7 +480,6 @@ class TestUsageSources:
             usage_store.upsert_points(
                 conn,
                 "dev-old",
-                "退役机",
                 [{"date": today, "model_id": "gpt-5", "input_tokens": 600, "output_tokens": 400}],
                 reported_at=today,
                 now=stale_at,
@@ -503,7 +524,7 @@ class TestUsageSources:
     def test_report_auto_unhides_hidden_source(self, admin, db):
         stale_at = (datetime.now(UTC8) - timedelta(hours=30)).isoformat()
         with closing(sqlite3.connect(db)) as conn:
-            usage_store.upsert_points(conn, "dev-back", "回归机", [], now=stale_at)
+            usage_store.upsert_points(conn, "dev-back", [], now=stale_at)
             conn.commit()
 
         assert admin.post("/api/admin/usage-sources/dev-back/hide").status_code == 200
@@ -511,7 +532,7 @@ class TestUsageSources:
 
         resp = admin.post(
             "/api/usage/report",
-            json={"source_id": "dev-back", "source_label": "回归机", "points": []},
+            json={"source_id": "dev-back", "points": []},
             headers={"Authorization": "Bearer s3cret-token"},
         )
         assert resp.status_code == 200
@@ -569,7 +590,7 @@ def _seed_usage(db, tokens_by_model, days_ago=0):
     """
     date = (datetime.now(UTC8).date() - timedelta(days=days_ago)).isoformat()
     with closing(sqlite3.connect(db)) as conn:
-        usage_store.upsert_points(conn, "m1", None, [
+        usage_store.upsert_points(conn, "m1", [
             {"date": date, "model_id": model_id,
              "input_tokens": tokens, "output_tokens": 0}
             for model_id, tokens in tokens_by_model.items()

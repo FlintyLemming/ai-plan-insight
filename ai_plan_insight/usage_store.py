@@ -103,7 +103,6 @@ def init_db(path: Path) -> None:
 def upsert_points(
     conn: sqlite3.Connection,
     source_id: str,
-    source_label: str | None,
     points: Iterable[Mapping[str, Any]],
     reported_at: str | None = None,
     now: str | None = None,
@@ -189,11 +188,10 @@ def upsert_points(
     # device if it unexpectedly starts reporting again.
     conn.execute(
         "INSERT INTO source "
-        "(source_id, label, last_seen, frozen_before, last_ip, "
+        "(source_id, last_seen, frozen_before, last_ip, "
         " agent_version, tokscale_version, agent_platform) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(source_id) DO UPDATE SET "
-        "label=COALESCE(excluded.label, source.label), "
         "last_seen=excluded.last_seen, "
         "frozen_before=excluded.frozen_before, "
         "last_ip=COALESCE(excluded.last_ip, source.last_ip), "
@@ -204,7 +202,6 @@ def upsert_points(
         "hidden_at=NULL",
         (
             source_id,
-            source_label,
             ts,
             new_frozen,
             clean_ip,
@@ -393,6 +390,17 @@ def get_stale_sources(
                 {"source_id": source_id, "label": label, "last_seen": last_seen}
             )
     return out
+
+
+def set_source_label(
+    conn: sqlite3.Connection, source_id: str, label: str | None
+) -> bool:
+    """Set a reporting machine's display name in the caller's transaction."""
+    cur = conn.execute(
+        "UPDATE source SET label = ? WHERE source_id = ? AND last_seen IS NOT NULL",
+        ((label or "").strip() or None, source_id),
+    )
+    return cur.rowcount > 0
 
 
 def dismiss_stale_source(
@@ -592,10 +600,11 @@ def list_usage_sources(
 
 
 def get_source_auth_status(conn: sqlite3.Connection) -> list[dict]:
-    """Return all sources' authentication states for the admin endpoint."""
+    """Return authentication states for sources that have sent data."""
     rows = conn.execute(
         "SELECT source_id, label, last_seen, auth_valid, last_auth_at "
-        "FROM source ORDER BY source_id"
+        "FROM source WHERE last_seen IS NOT NULL OR last_auth_at IS NOT NULL "
+        "ORDER BY source_id"
     ).fetchall()
     return [
         {

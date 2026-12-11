@@ -187,10 +187,11 @@ def test_admin_sources_lists_auth_status(tmp_path, monkeypatch):
     web._usage_db_path = db
     conn = sqlite3.connect(db)
     usage_store.upsert_points(
-        conn, source_id="my-agent", source_label="My Agent",
+        conn, source_id="my-agent",
         points=[{"date": "2026-07-06", "model_id": "m1", "input_tokens": 1, "output_tokens": 1}],
         reported_at="2026-07-06", now="2026-07-06T12:00:00+08:00",
     )
+    usage_store.set_source_label(conn, "my-agent", "My Agent")
     usage_store.update_source_auth(conn, "my-agent", True, "2026-07-06T12:00:00+08:00")
     conn.commit()
     client = TestClient(web.app)

@@ -21,10 +21,10 @@ def _connect(tmp_path):
     return conn
 
 
-def _report(conn, source_id, at, label=None):
+def _report(conn, source_id, at):
     """Simulate one agent report at time `at` (0 points is fine)."""
     usage_store.upsert_points(
-        conn, source_id, label, points=[], now=at.isoformat()
+        conn, source_id, points=[], now=at.isoformat()
     )
     conn.commit()
 
@@ -37,7 +37,8 @@ def test_stale_dismissed_at_column_added_on_init(tmp_path):
 
 def test_source_silent_over_24h_is_stale(tmp_path):
     conn = _connect(tmp_path)
-    _report(conn, "dev-a", NOW - timedelta(hours=25), label="Dev A")
+    _report(conn, "dev-a", NOW - timedelta(hours=25))
+    usage_store.set_source_label(conn, "dev-a", "Dev A")
     stale = usage_store.get_stale_sources(conn, now=NOW)
     assert [(s["source_id"], s["label"]) for s in stale] == [("dev-a", "Dev A")]
     assert stale[0]["last_seen"] == (NOW - timedelta(hours=25)).isoformat()
@@ -103,7 +104,8 @@ def _setup_web(tmp_path, monkeypatch):
 
 def test_get_stale_sources_endpoint(tmp_path, monkeypatch):
     conn = _setup_web(tmp_path, monkeypatch)
-    _report(conn, "dev-a", datetime.now(UTC8) - timedelta(hours=30), label="Dev A")
+    _report(conn, "dev-a", datetime.now(UTC8) - timedelta(hours=30))
+    usage_store.set_source_label(conn, "dev-a", "Dev A")
     _report(conn, "dev-b", datetime.now(UTC8))
     conn.close()
     client = TestClient(web.app)
@@ -135,7 +137,7 @@ def test_dismiss_unknown_source_returns_404(tmp_path, monkeypatch):
 
 def test_hidden_source_excluded_from_stale_alerts_until_unhidden_or_reported(tmp_path):
     conn = _connect(tmp_path)
-    _report(conn, "dev-a", NOW - timedelta(days=5), label="Dev A")
+    _report(conn, "dev-a", NOW - timedelta(days=5))
     assert [s["source_id"] for s in usage_store.get_stale_sources(conn, now=NOW)] == ["dev-a"]
 
     assert usage_store.hide_source(conn, "dev-a", NOW.isoformat()) is True
@@ -150,13 +152,13 @@ def test_hidden_source_excluded_from_stale_alerts_until_unhidden_or_reported(tmp
     # Hide again, then device reports and later goes silent >24h -> auto-unhidden & alerts again.
     assert usage_store.hide_source(conn, "dev-a", NOW.isoformat()) is True
     conn.commit()
-    _report(conn, "dev-a", NOW - timedelta(days=2), label="Dev A")
+    _report(conn, "dev-a", NOW - timedelta(days=2))
     assert [s["source_id"] for s in usage_store.get_stale_sources(conn, now=NOW)] == ["dev-a"]
 
 
 def test_hidden_source_excluded_from_stale_endpoint(tmp_path, monkeypatch):
     conn = _setup_web(tmp_path, monkeypatch)
-    _report(conn, "dev-a", datetime.now(UTC8) - timedelta(hours=30), label="Dev A")
+    _report(conn, "dev-a", datetime.now(UTC8) - timedelta(hours=30))
     usage_store.hide_source(conn, "dev-a", datetime.now(UTC8).isoformat())
     conn.commit()
     conn.close()

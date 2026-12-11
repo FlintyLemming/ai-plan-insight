@@ -729,15 +729,14 @@ def create_enroll_token(
 def consume_enroll_token(
     conn: sqlite3.Connection,
     token: str,
+    *,
+    hostname: str | None,
+    requested_source_id: str | None = None,
     now: datetime | None = None,
-) -> tuple[str, dict[str, str | None] | None]:
-    """Atomically validate and consume one use of an enrollment token.
+) -> tuple[str, str | None]:
+    """Consume a token and seed a new source's admin-configured label atomically.
 
-    Returns (status, payload) where status is one of:
-    - "ok": token valid and `used_count` incremented
-    - "invalid": unknown/empty token
-    - "expired": token has expired
-    - "exhausted": token reached `max_uses`
+    Return ("ok", effective source ID) or the failure status and None.
     """
     raw = (token or "").strip()
     if not raw:
@@ -760,7 +759,7 @@ def consume_enroll_token(
         if row is None:
             conn.rollback()
             return "invalid", None
-        source_id, source_label, expires_at_str, max_uses, used_count = row
+        preset_source_id, source_label, expires_at_str, max_uses, used_count = row
         try:
             expires_at = datetime.fromisoformat(expires_at_str)
             if expires_at.tzinfo is None:
@@ -785,8 +784,15 @@ def consume_enroll_token(
         if cur.rowcount != 1:
             conn.rollback()
             return "exhausted", None
+        source_id = requested_source_id or preset_source_id or sanitize_source_id(hostname)
+        if source_label:
+            conn.execute(
+                "INSERT INTO source (source_id, label) VALUES (?, ?) "
+                "ON CONFLICT(source_id) DO NOTHING",
+                (source_id, source_label),
+            )
         conn.commit()
-        return "ok", {"source_id": source_id, "source_label": source_label}
+        return "ok", source_id
     except Exception:
         conn.rollback()
         raise

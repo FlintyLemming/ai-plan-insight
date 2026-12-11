@@ -23,8 +23,8 @@ def test_upsert_is_idempotent_for_same_key(tmp_path):
     conn = _connect(tmp_path)
     points = [{"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 50}]
 
-    assert usage_store.upsert_points(conn, "m1", None, points) == (1, 0)
-    assert usage_store.upsert_points(conn, "m1", None, points) == (1, 0)  # overwrite
+    assert usage_store.upsert_points(conn, "m1", points) == (1, 0)
+    assert usage_store.upsert_points(conn, "m1", points) == (1, 0)  # overwrite
 
     rows = usage_store.query_timeseries(conn, 7, {})
     assert len(rows) == 1
@@ -34,10 +34,10 @@ def test_upsert_is_idempotent_for_same_key(tmp_path):
 
 def test_upsert_updates_tokens_on_overwrite(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 50},
     ])
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 999, "output_tokens": 1},
     ])
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -46,22 +46,26 @@ def test_upsert_updates_tokens_on_overwrite(tmp_path):
     conn.close()
 
 
-def test_upsert_records_source_label_and_last_seen(tmp_path):
+def test_upsert_records_last_seen_and_preserves_source_label(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", "MacBook Pro", [
-        {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 1, "output_tokens": 1},
-    ])
-    row = conn.execute("SELECT label FROM source WHERE source_id = 'm1'").fetchone()
-    assert row is not None and row[0] == "MacBook Pro"
+    usage_store.upsert_points(conn, "m1", [])
+    assert usage_store.list_usage_sources(conn)[0]["label"] is None
+
+    assert usage_store.set_source_label(conn, "m1", "MacBook Pro")
+    now = datetime.now(UTC8).isoformat()
+    usage_store.upsert_points(conn, "m1", [], now=now)
+    row = usage_store.list_usage_sources(conn)[0]
+    assert row["label"] == "MacBook Pro"
+    assert row["last_seen"] == now
     conn.close()
 
 
 def test_cross_source_sum_aggregates_by_model_and_date(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 0},
     ])
-    usage_store.upsert_points(conn, "m2", None, [
+    usage_store.upsert_points(conn, "m2", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 200, "output_tokens": 0},
     ])
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -74,7 +78,7 @@ def test_cross_source_sum_aggregates_by_model_and_date(tmp_path):
 
 def test_alias_collapses_multiple_raw_ids_into_one_label(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 0},
         {"date": TODAY, "model_id": "glm5.2", "input_tokens": 50, "output_tokens": 0},
     ])
@@ -89,7 +93,7 @@ def test_alias_collapses_multiple_raw_ids_into_one_label(tmp_path):
 
 def test_alias_unknown_raw_id_maps_to_itself(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 10, "output_tokens": 0},
         {"date": TODAY, "model_id": "claude-brand-new", "input_tokens": 5, "output_tokens": 0},
     ])
@@ -103,11 +107,11 @@ def test_alias_merged_row_retains_per_raw_id_breakdown(tmp_path):
     """Merged rows keep each raw id's token tuple so callers can price per raw
     model (each raw id has its own price) instead of the alias display name."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 10, "output_tokens": 5,
          "cache_read_tokens": 2, "cache_write_tokens": 1, "reasoning_tokens": 3},
     ])
-    usage_store.upsert_points(conn, "m2", None, [
+    usage_store.upsert_points(conn, "m2", [
         {"date": TODAY, "model_id": "z-ai/glm-5.2", "input_tokens": 7, "output_tokens": 1},
         # a second point for the same raw id on the same date must accumulate
         {"date": YESTERDAY, "model_id": "z-ai/glm-5.2", "input_tokens": 4, "output_tokens": 0},
@@ -129,7 +133,7 @@ def test_alias_merged_row_retains_per_raw_id_breakdown(tmp_path):
 
 def test_query_ignores_points_outside_window(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": "2020-01-01", "model_id": "glm-5.2", "input_tokens": 9999, "output_tokens": 0},  # far past
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 10, "output_tokens": 0},
     ])
@@ -147,11 +151,11 @@ def test_freeze_drops_points_before_watermark(tmp_path):
     """Once a payload with reported_at=TODAY lands, earlier days are immutable."""
     conn = _connect(tmp_path)
     usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY, inp=100, out=0)], reported_at=TODAY,
+        conn, "m1", [_point(YESTERDAY, inp=100, out=0)], reported_at=TODAY,
     )
     # local data corrupted: yesterday now claims a different value
     written, dropped = usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY, inp=1, out=0)], reported_at=TODAY,
+        conn, "m1", [_point(YESTERDAY, inp=1, out=0)], reported_at=TODAY,
     )
     assert (written, dropped) == (0, 1)
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -164,11 +168,11 @@ def test_freeze_payload_applies_before_watermark_advances(tmp_path):
     conn = _connect(tmp_path)
     # yesterday's intraday run: reported_at was yesterday, so yesterday stays open
     usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY, inp=100, out=0)], reported_at=YESTERDAY,
+        conn, "m1", [_point(YESTERDAY, inp=100, out=0)], reported_at=YESTERDAY,
     )
     # today's first run carries yesterday's final total and freezes it
     written, dropped = usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY, inp=150, out=0)], reported_at=TODAY,
+        conn, "m1", [_point(YESTERDAY, inp=150, out=0)], reported_at=TODAY,
     )
     assert (written, dropped) == (1, 0)
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -180,10 +184,10 @@ def test_freeze_is_per_source(tmp_path):
     """m1 freezing yesterday must not block m2 from reporting yesterday."""
     conn = _connect(tmp_path)
     usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY, inp=100, out=0)], reported_at=TODAY,
+        conn, "m1", [_point(YESTERDAY, inp=100, out=0)], reported_at=TODAY,
     )
     written, dropped = usage_store.upsert_points(
-        conn, "m2", None, [_point(YESTERDAY, inp=200, out=0)], reported_at=YESTERDAY,
+        conn, "m2", [_point(YESTERDAY, inp=200, out=0)], reported_at=YESTERDAY,
     )
     assert (written, dropped) == (1, 0)
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -194,10 +198,10 @@ def test_freeze_is_per_source(tmp_path):
 def test_freeze_watermark_never_regresses(tmp_path):
     """A replayed pending payload with an older reported_at cannot unfreeze days."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [], reported_at=TODAY)
+    usage_store.upsert_points(conn, "m1", [], reported_at=TODAY)
     # replayed pending from two days ago tries to write two days ago
     written, dropped = usage_store.upsert_points(
-        conn, "m1", None, [_point(TWO_DAYS_AGO, inp=1, out=0)], reported_at=TWO_DAYS_AGO,
+        conn, "m1", [_point(TWO_DAYS_AGO, inp=1, out=0)], reported_at=TWO_DAYS_AGO,
     )
     assert (written, dropped) == (0, 1)
     row = conn.execute(
@@ -211,10 +215,10 @@ def test_freeze_reported_at_clamped_to_today(tmp_path):
     """A skewed clock sending a future reported_at must not freeze today."""
     conn = _connect(tmp_path)
     usage_store.upsert_points(
-        conn, "m1", None, [_point(TODAY, inp=1, out=0)], reported_at=TOMORROW,
+        conn, "m1", [_point(TODAY, inp=1, out=0)], reported_at=TOMORROW,
     )
     written, dropped = usage_store.upsert_points(
-        conn, "m1", None, [_point(TODAY, inp=2, out=0)], reported_at=TODAY,
+        conn, "m1", [_point(TODAY, inp=2, out=0)], reported_at=TODAY,
     )
     assert (written, dropped) == (1, 0)  # today still writable
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -225,9 +229,9 @@ def test_freeze_reported_at_clamped_to_today(tmp_path):
 def test_no_reported_at_respects_existing_freeze_without_advancing(tmp_path):
     """Old agents without reported_at can't write frozen days, nor freeze new ones."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [], reported_at=TODAY)
+    usage_store.upsert_points(conn, "m1", [], reported_at=TODAY)
     written, dropped = usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY), _point(TODAY)],
+        conn, "m1", [_point(YESTERDAY), _point(TODAY)],
     )
     assert (written, dropped) == (1, 1)  # yesterday frozen, today accepted
     row = conn.execute(
@@ -240,11 +244,11 @@ def test_no_reported_at_respects_existing_freeze_without_advancing(tmp_path):
 def test_mutable_day_is_replaced_wholesale(tmp_path):
     """A model that vanished from a mutable day locally also vanishes here."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         _point(TODAY, model="glm-5.2", inp=100),
         _point(TODAY, model="kimi-k2", inp=50),
     ], reported_at=TODAY)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         _point(TODAY, model="glm-5.2", inp=120),
     ], reported_at=TODAY)
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -256,10 +260,10 @@ def test_day_absent_from_payload_is_left_untouched(tmp_path):
     """Wholesale replace only applies to dates the payload covers."""
     conn = _connect(tmp_path)
     usage_store.upsert_points(
-        conn, "m1", None, [_point(YESTERDAY, inp=100)], reported_at=YESTERDAY,
+        conn, "m1", [_point(YESTERDAY, inp=100)], reported_at=YESTERDAY,
     )
     usage_store.upsert_points(
-        conn, "m1", None, [_point(TODAY, inp=5)], reported_at=YESTERDAY,
+        conn, "m1", [_point(TODAY, inp=5)], reported_at=YESTERDAY,
     )
     rows = usage_store.query_timeseries(conn, 7, {})
     assert {(r.date, r.input_tokens) for r in rows} == {(YESTERDAY, 100), (TODAY, 5)}
@@ -281,7 +285,8 @@ def test_init_schema_migrates_old_source_table(tmp_path):
     ).fetchone()
     assert row[0] is None
     # and the freeze machinery works on the migrated table
-    usage_store.upsert_points(conn, "m1", None, [_point(TODAY)], reported_at=TODAY)
+    usage_store.upsert_points(conn, "m1", [_point(TODAY)], reported_at=TODAY)
+    assert usage_store.list_usage_sources(conn)[0]["label"] == "old"
     conn.close()
 
 
@@ -318,7 +323,7 @@ def test_init_schema_adds_token_breakdown_columns_to_old_usage_point(tmp_path):
 
 def test_upsert_persists_token_breakdown(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 50,
          "cache_read_tokens": 80, "cache_write_tokens": 20, "reasoning_tokens": 5},
     ])
@@ -336,7 +341,7 @@ def test_upsert_persists_token_breakdown(tmp_path):
 def test_total_is_sum_of_five_categories(tmp_path):
     """total = input + output + cache_read + cache_write + reasoning (matches tokscale)."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 50,
          "cache_read_tokens": 80, "cache_write_tokens": 20, "reasoning_tokens": 5},
     ])
@@ -348,7 +353,7 @@ def test_total_is_sum_of_five_categories(tmp_path):
 def test_cache_reasoning_default_to_zero_for_legacy_payload(tmp_path):
     """Old reporters that omit cache/reasoning still work; those columns read as 0."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 50},
     ])
     rows = usage_store.query_timeseries(conn, 7, {})
@@ -362,11 +367,11 @@ def test_cache_reasoning_default_to_zero_for_legacy_payload(tmp_path):
 
 def test_cross_source_sum_includes_cache_reasoning(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 100, "output_tokens": 0,
          "cache_read_tokens": 1000, "cache_write_tokens": 0, "reasoning_tokens": 0},
     ])
-    usage_store.upsert_points(conn, "m2", None, [
+    usage_store.upsert_points(conn, "m2", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 200, "output_tokens": 0,
          "cache_read_tokens": 2000, "cache_write_tokens": 0, "reasoning_tokens": 0},
     ])
@@ -380,7 +385,7 @@ def test_cross_source_sum_includes_cache_reasoning(tmp_path):
 
 def test_list_raw_model_usage_sums_all_five_token_kinds(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [{
+    usage_store.upsert_points(conn, "m1", [{
         "date": TODAY, "model_id": "cursor-grok", "input_tokens": 1,
         "output_tokens": 2, "cache_read_tokens": 4,
         "cache_write_tokens": 8, "reasoning_tokens": 16,
@@ -391,9 +396,9 @@ def test_list_raw_model_usage_sums_all_five_token_kinds(tmp_path):
 
 def test_list_raw_model_usage_sums_across_sources_and_days(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "a", "input_tokens": 10, "output_tokens": 0}])
-    usage_store.upsert_points(conn, "m2", None, [
+    usage_store.upsert_points(conn, "m2", [
         {"date": YESTERDAY, "model_id": "a", "input_tokens": 5, "output_tokens": 0}])
     assert usage_store.list_raw_model_usage(conn, 90) == [("a", 15)]
     conn.close()
@@ -401,7 +406,7 @@ def test_list_raw_model_usage_sums_across_sources_and_days(tmp_path):
 
 def test_list_raw_model_usage_is_ordered_by_total_desc(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "small", "input_tokens": 1, "output_tokens": 0},
         {"date": TODAY, "model_id": "big", "input_tokens": 100, "output_tokens": 0},
     ])
@@ -412,7 +417,7 @@ def test_list_raw_model_usage_is_ordered_by_total_desc(tmp_path):
 def test_list_raw_model_usage_keeps_raw_ids_unaliased(tmp_path):
     """Pricing is per raw id, so this query must never merge aliases."""
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "glm-5.2", "input_tokens": 1, "output_tokens": 0},
         {"date": TODAY, "model_id": "z-ai/glm-5.2", "input_tokens": 1, "output_tokens": 0},
     ])
@@ -422,7 +427,7 @@ def test_list_raw_model_usage_keeps_raw_ids_unaliased(tmp_path):
 
 def test_list_raw_model_usage_excludes_zero_token_models(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": TODAY, "model_id": "idle", "input_tokens": 0, "output_tokens": 0}])
     assert usage_store.list_raw_model_usage(conn, 90) == []
     conn.close()
@@ -431,7 +436,7 @@ def test_list_raw_model_usage_excludes_zero_token_models(tmp_path):
 def test_list_raw_model_usage_respects_the_window(tmp_path):
     conn = _connect(tmp_path)
     old = (datetime.now(UTC8).date() - timedelta(days=100)).isoformat()
-    usage_store.upsert_points(conn, "m1", None, [
+    usage_store.upsert_points(conn, "m1", [
         {"date": old, "model_id": "ancient", "input_tokens": 5, "output_tokens": 0}])
     assert usage_store.list_raw_model_usage(conn, 90) == []
     conn.close()
@@ -462,13 +467,13 @@ def test_init_schema_adds_last_ip_column_to_old_source_table(tmp_path):
 
 def test_upsert_records_and_preserves_last_ip(tmp_path):
     conn = _connect(tmp_path)
-    usage_store.upsert_points(conn, "m1", "Laptop", [], last_ip="192.168.1.10")
+    usage_store.upsert_points(conn, "m1", [], last_ip="192.168.1.10")
     assert conn.execute("SELECT last_ip FROM source WHERE source_id='m1'").fetchone()[0] == "192.168.1.10"
     # None keeps existing IP
-    usage_store.upsert_points(conn, "m1", None, [], last_ip=None)
+    usage_store.upsert_points(conn, "m1", [], last_ip=None)
     assert conn.execute("SELECT last_ip FROM source WHERE source_id='m1'").fetchone()[0] == "192.168.1.10"
     # New IP updates it
-    usage_store.upsert_points(conn, "m1", None, [], last_ip="10.0.0.5")
+    usage_store.upsert_points(conn, "m1", [], last_ip="10.0.0.5")
     assert conn.execute("SELECT last_ip FROM source WHERE source_id='m1'").fetchone()[0] == "10.0.0.5"
     conn.close()
 
@@ -477,7 +482,7 @@ def test_restore_stale_source_clears_dismissed_flag(tmp_path):
     conn = _connect(tmp_path)
     now = datetime(2026, 7, 15, 12, 0, 0, tzinfo=UTC8)
     usage_store.upsert_points(
-        conn, "dev-a", "Dev A", [], now=(now - timedelta(days=3)).isoformat()
+        conn, "dev-a", [], now=(now - timedelta(days=3)).isoformat()
     )
     assert usage_store.dismiss_stale_source(conn, "dev-a", now.isoformat()) is True
     assert usage_store.get_stale_sources(conn, now=now) == []
@@ -500,7 +505,7 @@ def test_list_usage_sources_excludes_stubs_and_computes_stats(tmp_path):
 
     # Active machine with usage across today, 7d, 30d, and >30d
     usage_store.upsert_points(
-        conn, "macbook", "MacBook Pro",
+        conn, "macbook",
         [
             {"date": d40, "model_id": "glm-5.2", "input_tokens": 1000, "output_tokens": 500},
             {"date": d20, "model_id": "z-ai/glm-5.2", "input_tokens": 200, "output_tokens": 100,
@@ -512,11 +517,12 @@ def test_list_usage_sources_excludes_stubs_and_computes_stats(tmp_path):
         now=(ref - timedelta(minutes=10)).isoformat(),
         last_ip="192.168.1.20",
     )
+    usage_store.set_source_label(conn, "macbook", "MacBook Pro")
     usage_store.update_source_auth(conn, "macbook", True, (ref - timedelta(minutes=10)).isoformat())
 
     # Stale & dismissed machine with zero points
     usage_store.upsert_points(
-        conn, "old-box", "Old Box", [],
+        conn, "old-box", [],
         now=(ref - timedelta(hours=36)).isoformat(),
         last_ip="10.0.0.2",
     )
@@ -598,7 +604,6 @@ def test_hide_unhide_source_preserves_usage_and_resets_on_report(tmp_path):
     usage_store.upsert_points(
         conn,
         "dev-a",
-        "Dev A",
         [{"date": today, "model_id": "gpt-5", "input_tokens": 1200, "output_tokens": 300}],
         reported_at=today,
         now=now_iso,
@@ -633,7 +638,7 @@ def test_hide_unhide_source_preserves_usage_and_resets_on_report(tmp_path):
     # Hide again, then a fresh zero-point report must auto-unhide it.
     assert usage_store.hide_source(conn, "dev-a", hidden_ts) is True
     conn.commit()
-    usage_store.upsert_points(conn, "dev-a", None, [], now=now_iso)
+    usage_store.upsert_points(conn, "dev-a", [], now=now_iso)
     conn.commit()
     rows = usage_store.list_usage_sources(conn)
     assert rows[0]["hidden"] is False

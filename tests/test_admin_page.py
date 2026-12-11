@@ -443,6 +443,12 @@ class TestUsageSourcesSection:
         assert "loadUsageSources()" in h
         assert 'id="usage-sources-refresh-btn"' in h
 
+    def test_detail_drawer_has_machine_display_name_editor(self):
+        h = read_admin()
+        assert 'data-source-label="${esc(s.source_id)}"' in h
+        assert 'value="${esc(s.label)}" placeholder="留空使用机器 ID"' in h
+        assert "/api/admin/usage-sources/label" in h
+
     def test_hide_filter_controls_and_endpoints(self):
         h = read_admin()
         assert 'id="usage-sources-toolbar"' in h

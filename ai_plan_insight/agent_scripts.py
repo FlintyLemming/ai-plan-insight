@@ -65,7 +65,6 @@ set -euo pipefail
 BASE_URL=__BASE_URL__
 ENROLL_TOKEN=""
 SOURCE_ID=""
-SOURCE_LABEL=""
 NO_AUTO_UPDATE="0"
 NO_ACTIVATE="0"
 SKIP_INITIAL_RUN="0"
@@ -77,7 +76,6 @@ Usage: install.sh --enroll <token> [options]
 Options:
   --enroll <token>        One-time or multi-use enrollment token (required)
   --source-id <id>        Override source_id instead of enrolled default/hostname
-  --source-label <label>  Override human-friendly device label
   --server-url <url>      Override platform base URL
   --no-auto-update        Disable server-driven auto-updates
   --no-activate           Install binaries & config without activating OS scheduler
@@ -100,7 +98,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --source-label)
       [[ $# -ge 2 ]] || { echo "Error: --source-label requires a value" >&2; exit 1; }
-      SOURCE_LABEL="$2"
+      echo "Device display names are managed in the admin page; ignoring --source-label." >&2
       shift 2
       ;;
     --server-url)
@@ -372,9 +370,6 @@ INSTALL_ARGS=(install --enroll "$ENROLL_TOKEN" --server-url "$BASE_URL")
 if [[ -n "$SOURCE_ID" ]]; then
   INSTALL_ARGS+=(--source-id "$SOURCE_ID")
 fi
-if [[ -n "$SOURCE_LABEL" ]]; then
-  INSTALL_ARGS+=(--source-label "$SOURCE_LABEL")
-fi
 if [[ "$NO_AUTO_UPDATE" == "1" ]]; then
   INSTALL_ARGS+=(--no-auto-update)
 fi
@@ -401,6 +396,10 @@ _INSTALL_PS1_TEMPLATE = r"""param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($PSBoundParameters.ContainsKey('SourceLabel')) {
+    Write-Warning "Device display names are managed in the admin page; ignoring -SourceLabel."
+}
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -580,9 +579,6 @@ try {
     $installArgs = @("install", "--enroll", $Enroll, "--server-url", $BaseUrl)
     if (-not [string]::IsNullOrWhiteSpace($SourceId)) {
         $installArgs += @("--source-id", $SourceId)
-    }
-    if (-not [string]::IsNullOrWhiteSpace($SourceLabel)) {
-        $installArgs += @("--source-label", $SourceLabel)
     }
     if ($NoAutoUpdate.IsPresent) {
         $installArgs += "--no-auto-update"

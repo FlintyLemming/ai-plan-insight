@@ -182,14 +182,13 @@ class TestSchemaAndStore:
             usage_store.upsert_points(
                 conn,
                 "dev-1",
-                "Workstation",
                 [],
                 agent_version="0.5.0",
                 tokscale_version="1.8.0",
                 agent_platform="darwin-arm64",
             )
             # Subsequent legacy report omits version metadata -> must NOT overwrite with NULL
-            usage_store.upsert_points(conn, "dev-1", None, [])
+            usage_store.upsert_points(conn, "dev-1", [])
             conn.commit()
 
             sources = usage_store.list_usage_sources(conn)
@@ -202,7 +201,6 @@ class TestSchemaAndStore:
             usage_store.upsert_points(
                 conn,
                 "dev-1",
-                None,
                 [],
                 agent_version="0.6.0",
                 tokscale_version="1.9.0",
@@ -359,10 +357,18 @@ class TestEnrollmentTokens:
             "insight_url": "https://insight.corp.internal:8443",
             "auth_token": "s3cret-push-token",
             "source_id": "mac-studio",
-            "source_label": "Mac Studio",
             "manifest_url": "https://insight.corp.internal:8443/api/agent/manifest.json",
             "auto_update": True,
         }
+        assert admin.get("/api/admin/sources").json() == []
+        report = client.post(
+            "/api/usage/report",
+            json={"source_id": e1["source_id"], "points": []},
+            headers={"Authorization": f"Bearer {e1['auth_token']}"},
+        )
+        assert report.status_code == 200
+        sources = admin.get("/api/admin/usage-sources").json()["sources"]
+        assert [(s["source_id"], s["label"]) for s in sources] == [("mac-studio", "Mac Studio")]
 
         # Second exchange is exhausted -> 410
         ex2 = client.post("/api/agent/enroll", json={"token": token, "hostname": "other"})
@@ -381,9 +387,26 @@ class TestEnrollmentTokens:
             )
             assert r.status_code == 200
             assert r.json()["source_id"] == f"my-dev-box-{i}-.local"
-            assert r.json()["source_label"] is None
+            assert "source_label" not in r.json()
 
         assert client.post("/api/agent/enroll", json={"token": token}).status_code == 410
+
+    def test_reenrollment_preserves_name_for_overridden_source_id(self, admin, client, db):
+        for preset in ("工作站", "另一个名称"):
+            token = admin.post(
+                "/api/admin/agent/enroll-token",
+                json={"source_id": "preset-id", "source_label": preset},
+            ).json()["token"]
+            resp = client.post(
+                "/api/agent/enroll",
+                json={"token": token, "hostname": "default-host", "source_id": "custom-id"},
+            )
+            assert resp.status_code == 200
+            assert resp.json()["source_id"] == "custom-id"
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("SELECT source_id, label FROM source").fetchall() == [
+                ("custom-id", "工作站"),
+            ]
 
     def test_expired_token_returns_410(self, db, client):
         past = datetime.now(timezone.utc) - timedelta(seconds=120)
@@ -644,6 +667,7 @@ class TestInstallScripts:
         assert "package/bin" in script
         assert "--version" in script
         assert "install --enroll" in script
+        assert "INSTALL_ARGS+=(--source-label" not in script
         assert "jq " not in script
         assert "python " not in script
         assert "python3 " not in script
@@ -678,6 +702,7 @@ class TestInstallScripts:
         assert "tokscale-current.txt" in script
         assert "UTF8Encoding($false)" in script
         assert "-Enroll" in script or "[string]$Enroll" in script
+        assert '"--source-label"' not in script
 
     def test_install_sh_end_to_end_execution_in_temp_home(self, tmp_path):
         # This E2E runs install.sh through bash, and install.sh only supports
@@ -827,8 +852,6 @@ class TestInstallScripts:
                 base_url,
                 "--source-id",
                 "my-host",
-                "--source-label",
-                "My Host",
                 "--no-auto-update",
             ]
         finally:
@@ -850,7 +873,6 @@ class TestUsageReportVersionAndUpdateHint:
             headers=headers,
             json={
                 "source_id": "macbook-pro",
-                "source_label": "MacBook Pro",
                 "agent_version": "0.8.0",
                 "tokscale_version": "2.1.0",
                 "agent_platform": "darwin-arm64",
