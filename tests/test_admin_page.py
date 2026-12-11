@@ -604,6 +604,21 @@ class TestSectionNavigation:
         assert ".panel-chevron {" in h
         assert ".subpanel.is-open > .subpanel-head .panel-chevron" in h
 
+    def test_manual_agent_update_has_copyable_commands(self):
+        h = read_admin()
+        settings = h[h.index('id="agent-settings-content"'):h.index('id="agent-settings-status"')]
+        assert "手动更新 Agent" in settings
+        assert "<code>ai-usage-reporter update --agent-only</code>" in settings
+        for target, *expected_texts in (
+            ("agent-update-cmd-unix", "sh -c '", "/current/ai-usage-reporter"),
+            ("agent-update-cmd-windows", "current.txt", "ai-usage-reporter.exe"),
+        ):
+            assert f'data-copy-cmd="{target}"' in settings
+            command = re.search(rf'<pre class="cmd-pre" id="{target}">(.+?)</pre>', settings, re.S)
+            assert command is not None
+            assert all(expected in command.group(1) for expected in expected_texts)
+            assert command.group(1).rstrip("'").endswith(" update --agent-only")
+
     @pytest.mark.skipif(NODE is None, reason="Node.js is needed for admin section JS tests")
     def test_js_initial_section_priority_hash_over_storage_over_default(self):
         # 1. Default when neither hash nor localStorage is set.

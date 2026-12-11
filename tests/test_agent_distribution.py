@@ -7,6 +7,7 @@ import http.server
 import io
 import os
 import platform as py_platform
+import shutil
 import sqlite3
 import subprocess
 import tarfile
@@ -703,6 +704,35 @@ class TestInstallScripts:
         assert "UTF8Encoding($false)" in script
         assert "-Enroll" in script or "[string]$Enroll" in script
         assert '"--source-label"' not in script
+
+    @pytest.mark.parametrize("shell", ["bash", "pwsh"])
+    def test_install_stops_with_existing_config(self, tmp_path, shell):
+        if shell == "bash" and py_platform.system() == "Windows":
+            pytest.skip("bash installer targets macOS and Linux")
+        if not shutil.which(shell):
+            pytest.skip(f"{shell} is unavailable")
+
+        config_root = tmp_path / "custom config"
+        config_path = config_root / "ai-usage-reporter" / "config.json"
+        config_path.parent.mkdir(parents=True)
+        config_contents = b'{"source_id":"existing-device","insight_url":"https://insight.example.com"}\n'
+        config_path.write_bytes(config_contents)
+        env = {**os.environ, "XDG_CONFIG_HOME": str(config_root)}
+        base_url = "http://127.0.0.1:1"
+        if shell == "bash":
+            script = tmp_path / "install.sh"
+            script.write_bytes(agent_scripts.render_install_sh(base_url).encode("utf-8"))
+            command = [shell, str(script), "--enroll", "test-token"]
+        else:
+            script = tmp_path / "install.ps1"
+            script.write_bytes(agent_scripts.render_install_ps1(base_url).encode("utf-8"))
+            command = [shell, "-NoProfile", "-NonInteractive", "-File", str(script), "-Enroll", "test-token"]
+
+        proc = subprocess.run(command, env=env, capture_output=True, timeout=10, check=False)
+        assert proc.returncode != 0
+        assert b"agent config already exists" in proc.stderr.lower(), proc.stderr
+        assert b"Fetching release manifest" not in proc.stdout
+        assert config_path.read_bytes() == config_contents
 
     def test_install_sh_end_to_end_execution_in_temp_home(self, tmp_path):
         # This E2E runs install.sh through bash, and install.sh only supports

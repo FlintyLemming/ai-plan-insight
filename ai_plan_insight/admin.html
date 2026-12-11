@@ -1449,6 +1449,28 @@
                       <span>启用自动更新（auto_update_enabled）：开启后上报响应会下发目标版本与更新清单提示</span>
                     </label>
                   </div>
+                  <div class="field" role="group" aria-labelledby="agent-manual-update-label">
+                    <strong id="agent-manual-update-label">手动更新 Agent</strong>
+                    <p class="help">用原安装用户执行。如果 <code>ai-usage-reporter</code> 已在 PATH 中，直接运行 <code>ai-usage-reporter update --agent-only</code>。</p>
+                    <div class="cmd-stack">
+                      <div class="cmd-block">
+                        <div class="cmd-block-head">
+                          <span class="cmd-block-title">macOS / Linux</span>
+                          <button type="button" class="cmd-copy-btn" data-copy-cmd="agent-update-cmd-unix">复制</button>
+                        </div>
+                        <pre class="cmd-pre" id="agent-update-cmd-unix">sh -c '"${XDG_DATA_HOME:-$HOME/.local/share}/ai-usage-reporter/current/ai-usage-reporter" update --agent-only'</pre>
+                      </div>
+                      <div class="cmd-block">
+                        <div class="cmd-block-head">
+                          <span class="cmd-block-title">Windows (PowerShell)</span>
+                          <button type="button" class="cmd-copy-btn" data-copy-cmd="agent-update-cmd-windows">复制</button>
+                        </div>
+                        <pre class="cmd-pre" id="agent-update-cmd-windows">$agentDir = Join-Path $env:LOCALAPPDATA 'ai-usage-reporter'
+$current = (Get-Content -LiteralPath (Join-Path $agentDir 'current.txt') -TotalCount 1).Trim()
+&amp; (Join-Path (Join-Path $agentDir $current) 'ai-usage-reporter.exe') update --agent-only</pre>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <div class="panel-foot">
                   <span id="agent-settings-status" class="muted status"></span>
@@ -1799,14 +1821,14 @@
           <div class="cmd-block">
             <div class="cmd-block-head">
               <span class="cmd-block-title">macOS / Linux</span>
-              <button type="button" class="cmd-copy-btn" data-copy-cmd="unix">复制</button>
+              <button type="button" class="cmd-copy-btn" data-copy-cmd="enroll-cmd-unix">复制</button>
             </div>
             <pre class="cmd-pre" id="enroll-cmd-unix"></pre>
           </div>
           <div class="cmd-block">
             <div class="cmd-block-head">
               <span class="cmd-block-title">Windows (PowerShell)</span>
-              <button type="button" class="cmd-copy-btn" data-copy-cmd="windows">复制</button>
+              <button type="button" class="cmd-copy-btn" data-copy-cmd="enroll-cmd-windows">复制</button>
             </div>
             <pre class="cmd-pre" id="enroll-cmd-windows"></pre>
           </div>
@@ -3934,8 +3956,7 @@ document.addEventListener('keydown', e => {
 document.getElementById('enroll-generate-btn').addEventListener('click', generateEnrollToken);
 document.querySelectorAll('[data-copy-cmd]').forEach(btn => {
   btn.addEventListener('click', () => {
-    const targetId = btn.dataset.copyCmd === 'windows' ? 'enroll-cmd-windows' : 'enroll-cmd-unix';
-    const pre = document.getElementById(targetId);
+    const pre = document.getElementById(btn.dataset.copyCmd);
     copyCommandText(pre ? pre.textContent : '', btn);
   });
 });

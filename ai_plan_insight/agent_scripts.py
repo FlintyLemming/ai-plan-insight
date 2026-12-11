@@ -136,6 +136,12 @@ if [[ -z "$ENROLL_TOKEN" ]]; then
   exit 1
 fi
 
+CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/ai-usage-reporter/config.json"
+if [[ -e "$CONFIG_PATH" || -L "$CONFIG_PATH" ]]; then
+  echo "Error: agent config already exists at $CONFIG_PATH. Use ai-usage-reporter update to upgrade the existing installation." >&2
+  exit 1
+fi
+
 if ! command -v curl >/dev/null 2>&1; then
   echo "Error: curl is required" >&2
   exit 1
@@ -413,6 +419,18 @@ if (-not [string]::IsNullOrWhiteSpace($ServerUrl)) {
 
 if ([string]::IsNullOrWhiteSpace($Enroll)) {
     throw "Parameter -Enroll <token> is required."
+}
+
+$ConfigRoot = $env:XDG_CONFIG_HOME
+if ([string]::IsNullOrEmpty($ConfigRoot)) {
+    $ConfigHome = $env:HOME
+    if ([string]::IsNullOrEmpty($ConfigHome)) { $ConfigHome = $env:USERPROFILE }
+    if ([string]::IsNullOrEmpty($ConfigHome)) { $ConfigHome = "." }
+    $ConfigRoot = Join-Path $ConfigHome ".config"
+}
+$ConfigPath = Join-Path (Join-Path $ConfigRoot "ai-usage-reporter") "config.json"
+if (Get-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue) {
+    throw "Agent config already exists at $ConfigPath. Use ai-usage-reporter update to upgrade the existing installation."
 }
 
 function Get-WindowsPlatform {
