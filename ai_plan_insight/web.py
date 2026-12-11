@@ -5,9 +5,10 @@ import sqlite3
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Annotated
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -23,7 +24,7 @@ from . import (
     pricing,
     usage_store,
 )
-from .api_schemas import UsageReportRequest, UsageTimeseriesResponse
+from .api_schemas import UsageReportRequest, UsageTimeseriesResponse, UsageTimeseriesSource
 from .config_service import ConfigService
 from .instance_config import DEFAULT_CONFIG_PATH, load_v2_config
 
@@ -729,13 +730,20 @@ def build_timeseries_response(rows: list, range_days: int, price_of=None) -> Usa
 
 
 @app.get("/api/usage/timeseries", response_model=UsageTimeseriesResponse)
-async def usage_timeseries(days: int = 90):
+async def usage_timeseries(
+    days: int = 90,
+    exclude_source_id: Annotated[list[str] | None, Query()] = None,
+):
     days = days if days in (7, 30, 90) else 90
     cfg = _config_service.get().config if _config_service is not None else None
     alias_lookup = cfg.alias_lookup if cfg is not None else {}
     try:
         with closing(_usage_conn()) as conn:
-            rows = usage_store.query_timeseries(conn, days, alias_lookup)
+            conn.execute("BEGIN")
+            rows = usage_store.query_timeseries(
+                conn, days, alias_lookup, exclude_source_ids=exclude_source_id or (),
+            )
+            sources = usage_store.list_timeseries_sources(conn)
     except Exception as e:
         logger.error("usage timeseries failed: %s", e)
         return UsageTimeseriesResponse(
@@ -752,7 +760,12 @@ async def usage_timeseries(days: int = 90):
         # an admin-page save takes effect on the next refresh.
         overrides = pricing.overrides_from_config(cfg.model_prices) if cfg else {}
         price_of = pricing.with_overrides(_pricing_service.price_for, overrides)
-    return build_timeseries_response(rows, days, price_of)
+    response = build_timeseries_response(rows, days, price_of)
+    response.sources = [
+        UsageTimeseriesSource(source_id=source_id, label=label)
+        for source_id, label in sources
+    ]
+    return response
 
 
 # ── v2 endpoints ──────────────────────────────────────────────

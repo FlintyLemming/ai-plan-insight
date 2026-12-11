@@ -239,7 +239,7 @@ def test_refresh_fetches_disable_browser_cache():
     h = read_index()
     assert "fetch('/api/usage/v2', { cache: 'no-store' })" in h
     assert "fetch('/api/status/v2', { cache: 'no-store' })" in h
-    assert "fetch(`/api/usage/timeseries?days=${usageRange}`, { cache: 'no-store' })" in h
+    assert "fetch(`/api/usage/timeseries?${query}`, { cache: 'no-store', signal })" in h
     assert "fetch('/api/sources/stale', { cache: 'no-store' })" in h
     assert "fetch('/api/notices', { cache: 'no-store' })" in h
 

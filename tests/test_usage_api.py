@@ -204,6 +204,58 @@ def test_timeseries_aggregates_across_sources_and_applies_alias(usage_db, monkey
     assert body["models"][0]["color"]
 
 
+def test_timeseries_excludes_selected_sources_and_keeps_device_options(usage_db):
+    from contextlib import closing
+
+    client = TestClient(web.app)
+    _seed_two_sources(client)
+    legacy_source = "旧设备, 备用&测试"
+    old_date = (datetime.now(UTC8).date() - timedelta(days=20)).isoformat()
+    with closing(sqlite3.connect(usage_db)) as conn, conn:
+        usage_store.set_source_label(conn, "m2", "工作电脑")
+        usage_store.hide_source(conn, "m2", datetime.now(UTC8).isoformat())
+        conn.execute("INSERT INTO source (source_id) VALUES (?)", ("subscription-stub",))
+        conn.execute(
+            "INSERT INTO usage_point "
+            "(date, source_id, model_id, input_tokens, output_tokens, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (old_date, legacy_source, "glm-5.2", 50, 25, old_date),
+        )
+
+    resp = client.get("/api/usage/timeseries", params={"days": 7})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["all_models"][0]["grand_total"] == 4500
+    sources = [
+        {"source_id": "m1", "label": None},
+        {"source_id": "m2", "label": "工作电脑"},
+        {"source_id": legacy_source, "label": None},
+    ]
+    assert body["sources"] == sources
+
+    resp = client.get("/api/usage/timeseries", params={"days": 30})
+    assert resp.json()["all_models"][0]["grand_total"] == 4575
+
+    resp = client.get(
+        "/api/usage/timeseries",
+        params={"days": 30, "exclude_source_id": ["m2", legacy_source]},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["sources"] == sources
+    assert body["days"][-1]["models"][0]["total"] == 1500
+    assert body["models"][0]["grand_total"] == 1500
+    assert body["all_models"][0]["grand_total"] == 1500
+
+    resp = client.get(
+        "/api/usage/timeseries",
+        params={"days": 30, "exclude_source_id": ["m1", "m2", legacy_source]},
+    )
+    body = resp.json()
+    assert body["sources"] == sources
+    assert body["days"] == body["models"] == body["all_models"] == []
+
+
 def test_timeseries_unknown_model_kept_as_own_label(usage_db, monkeypatch):
     client = TestClient(web.app)
     client.post("/api/usage/report", json={
@@ -370,6 +422,10 @@ def test_timeseries_costs_sum_per_raw_id_across_alias(usage_db, monkeypatch, tmp
     # 1M input × $1/M (glm-5.2's price) + 1M output × $2/M (z-ai/glm-5.2's price)
     assert m["cost_usd"] == pytest.approx(3.0)
     assert m["cost_partial"] is False
+
+    excluded = client.get("/api/usage/timeseries?days=7&exclude_source_id=m2").json()
+    assert excluded["all_models"][0]["label"] == "GLM 5.2"
+    assert excluded["all_models"][0]["cost_usd"] == pytest.approx(1.0)
 
 
 def test_timeseries_cost_none_when_no_raw_id_priced(usage_db, monkeypatch):

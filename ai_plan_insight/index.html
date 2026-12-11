@@ -861,6 +861,57 @@
   #usage-chart-view {
     width: 100%;
   }
+  .usage-source-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .usage-source-chip, .usage-source-reset {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    max-width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--rounded-md);
+    background: transparent;
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+  }
+  .usage-source-chip:hover, .usage-source-reset:hover {
+    background: var(--canvas-soft);
+  }
+  .usage-source-dot {
+    flex: 0 0 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--source-color);
+  }
+  .usage-source-name { overflow-wrap: anywhere; }
+  .usage-source-chip[aria-pressed="false"] {
+    border-style: dashed;
+    color: var(--body);
+  }
+  .usage-source-chip[aria-pressed="false"] .usage-source-dot { opacity: 0.4; }
+  .usage-source-chip[aria-pressed="false"] .usage-source-name { text-decoration: line-through; }
+  .usage-source-reset {
+    border-color: transparent;
+    color: var(--body);
+  }
+  .usage-source-reset[aria-disabled="true"] {
+    background: transparent;
+    color: var(--muted);
+    cursor: default;
+  }
+  @media (pointer: coarse) {
+    .usage-source-chip, .usage-source-reset { min-height: 44px; }
+  }
   #usage-chart-container { position: relative; width: 100%; }
   .usage-axis { stroke: var(--hairline-strong); stroke-width: 1; }
   .usage-grid { stroke: var(--hairline-soft); stroke-width: 1; }
@@ -1253,6 +1304,7 @@
           <div class="panel-title">每日用量</div>
           <div class="panel-note">按模型堆叠 · 前 8 个模型单独着色</div>
         </div>
+        <div class="usage-source-filters" id="usage-source-filters" role="group" aria-label="筛选设备" hidden></div>
         <div id="usage-chart-container"></div>
       </div>
       <div id="usage-table-container"></div>
@@ -1277,7 +1329,7 @@ const AUTO_REFRESH_INTERVAL_MS = 30000;
 let autoRefreshTimer = null;
 let lastAutoRefreshAt = 0;
 let balanceRefreshing = false;
-let usageRefreshing = false;
+let usageRequest = null;
 let hasLoadedBalance = false;
 
 function formatUpdatedAt(value) {
@@ -1427,12 +1479,57 @@ function seriesColor(hex) {
 }
 let lastUsageModels = [];  // [{label,color,...}] from the most recent fetch
 let lastUsageData = null;  // raw payload from the most recent fetch, for re-render on resize
+let lastUsageQuery = '';
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
 }
+
+const usageSourceFilters = document.getElementById('usage-source-filters');
+const excludedUsageSources = new Set();
+let usageSourceButtonsHtml = '';
+
+function syncUsageSourceFilters() {
+  let hasExcludedSource = false;
+  usageSourceFilters.querySelectorAll('.usage-source-chip').forEach(button => {
+    const included = !excludedUsageSources.has(button.dataset.sourceId);
+    button.setAttribute('aria-pressed', String(included));
+    if (!included) hasExcludedSource = true;
+  });
+  usageSourceFilters.querySelector('.usage-source-reset').setAttribute('aria-disabled', String(!hasExcludedSource));
+}
+
+function renderUsageSourceFilters(sources) {
+  if (!Array.isArray(sources)) return;
+  const buttonsHtml = sources.map(({ source_id, label }, index) => {
+    const id = escapeHtml(source_id);
+    const name = escapeHtml(label || source_id);
+    const color = seriesColor(USAGE_COLORS[index % USAGE_COLORS.length]);
+    return `<button type="button" class="usage-source-chip" data-source-id="${id}" title="${id}" style="--source-color:${color}">
+      <span class="usage-source-dot" aria-hidden="true"></span><span class="usage-source-name">${name}</span>
+    </button>`;
+  }).join('');
+  if (buttonsHtml !== usageSourceButtonsHtml) {
+    usageSourceFilters.innerHTML = buttonsHtml + '<button type="button" class="usage-source-reset">全部显示</button>';
+    usageSourceButtonsHtml = buttonsHtml;
+    if (sources.length) syncUsageSourceFilters();
+  }
+  usageSourceFilters.hidden = sources.length === 0;
+}
+
+usageSourceFilters.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button || button.getAttribute('aria-disabled') === 'true') return;
+  const { sourceId } = button.dataset;
+  if (sourceId === undefined) excludedUsageSources.clear();
+  else if (!excludedUsageSources.delete(sourceId)) excludedUsageSources.add(sourceId);
+  syncUsageSourceFilters();
+  tableCurrentPage = 1;
+  refreshUsageChart();
+  scheduleAutoRefresh();
+});
 
 // --- Model focus: hovering a legend item or a table row highlights that
 // model in the bars and dims the rest. The table lists every model while the
@@ -1844,32 +1941,44 @@ function renderUsageTable() {
 }
 
 async function refreshUsageChart() {
-  if (usageRefreshing) return;
-  usageRefreshing = true;
+  const params = new URLSearchParams({ days: usageRange });
+  [...excludedUsageSources].sort().forEach(id => params.append('exclude_source_id', id));
+  const query = params.toString();
+  if (usageRequest?.query === query) return;
+  if (!usageRequest) refreshStaleSources();
+  usageRequest?.controller.abort();
+  const controller = new AbortController();
+  usageRequest = { query, controller };
+  const { signal } = controller;
   const container = document.getElementById('usage-chart-container');
-  refreshStaleSources();
   // The global header placeholders are only cleared by the balance-tab
   // refresh paths; when the page loads straight into the usage tab this is
   // the only fetch that runs, so it must resolve them too.
-  const statusPromise = fetch('/api/status/v2', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+  const statusPromise = fetch('/api/status/v2', { cache: 'no-store', signal }).then(r => r.json()).catch(() => null);
   try {
-    const resp = await fetch(`/api/usage/timeseries?days=${usageRange}`, { cache: 'no-store' });
+    const resp = await fetch(`/api/usage/timeseries?${query}`, { cache: 'no-store', signal });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
+    if (signal.aborted) return;
+    renderUsageSourceFilters(data.sources);
     renderUsageChart(data);
+    lastUsageQuery = query;
     document.getElementById('loading').style.display = 'none';
     const status = await statusPromise;
-    if (activeTab === 'usage') {
+    if (activeTab === 'usage' && !signal.aborted) {
       const ts = formatUpdatedAt(data && data.generated_at) || (status && status.last_updated) || '';
       document.getElementById('updated').textContent = ts ? `最后更新：${ts}` : '';
     }
   } catch (e) {
+    if (signal.aborted) return;
     document.getElementById('loading').style.display = 'none';
-    if (!lastUsageData && container) {
+    if (!lastUsageData || lastUsageQuery !== query) {
+      lastUsageData = null;
+      renderUsageChart(null);
       container.innerHTML = `<div class="empty-usage">加载失败：${escapeHtml(e.message)}</div>`;
     }
   } finally {
-    usageRefreshing = false;
+    if (!signal.aborted) usageRequest = null;
   }
 }
 

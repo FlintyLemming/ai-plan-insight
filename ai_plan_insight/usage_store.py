@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 UTC8 = timezone(timedelta(hours=8))
 
@@ -237,6 +237,8 @@ def query_timeseries(
     conn: sqlite3.Connection,
     days: int,
     alias_lookup: dict[str, str],
+    *,
+    exclude_source_ids: Sequence[str] = (),
 ) -> list[TimeseriesRow]:
     """Return alias-resolved, cross-source SUMmed rows for the last `days` days.
 
@@ -249,13 +251,18 @@ def query_timeseries(
     """
     today = datetime.now(UTC8).date()
     start = today - timedelta(days=days - 1)
+    source_filter = ""
+    if exclude_source_ids:
+        placeholders = ", ".join("?" for _ in exclude_source_ids)
+        source_filter = f"AND source_id NOT IN ({placeholders}) "
     cur = conn.execute(
         "SELECT date, model_id, "
         "SUM(input_tokens), SUM(output_tokens), "
         "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
         "FROM usage_point WHERE date >= ? "
+        f"{source_filter}"
         "GROUP BY date, model_id ORDER BY date, model_id",
-        (start.isoformat(),),
+        (start.isoformat(), *exclude_source_ids),
     )
     agg: dict[tuple[str, str], dict[str, Any]] = {}
     for d, model_id, in_tok, out_tok, cr_tok, cw_tok, rs_tok in cur.fetchall():
@@ -311,6 +318,18 @@ def query_timeseries(
             )
         )
     return rows
+
+
+def list_timeseries_sources(conn: sqlite3.Connection) -> list[tuple[str, str | None]]:
+    """List device IDs and labels independently of the selected date range."""
+    return conn.execute(
+        "WITH devices AS ("
+        "    SELECT source_id FROM source WHERE last_seen IS NOT NULL"
+        "    UNION SELECT source_id FROM usage_point"
+        ") "
+        "SELECT devices.source_id, source.label FROM devices "
+        "LEFT JOIN source USING (source_id) ORDER BY devices.source_id"
+    ).fetchall()
 
 
 def list_raw_model_usage(conn: sqlite3.Connection, days: int) -> list[tuple[str, int]]:

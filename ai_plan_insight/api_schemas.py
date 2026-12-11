@@ -249,9 +249,15 @@ class UsageModelSummary(BaseModel):
     cost_partial: bool = False
 
 
+class UsageTimeseriesSource(BaseModel):
+    source_id: str
+    label: str | None
+
+
 class UsageTimeseriesResponse(BaseModel):
     range_days: int
     generated_at: str
     days: list[UsageDay]
     models: list[UsageModelSummary]
     all_models: list[UsageModelSummary] = []
+    sources: list[UsageTimeseriesSource] = Field(default_factory=list)
