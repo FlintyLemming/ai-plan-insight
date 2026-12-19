@@ -254,6 +254,98 @@ class UsageTimeseriesSource(BaseModel):
     label: str | None
 
 
+class UsageEvent(BaseModel):
+    """One per-message usage event submitted by an agent client.
+
+    `ts_ms` is unix milliseconds UTC; when > 0 the server derives the UTC+8
+    calendar day from it (any supplied `date` is ignored). `ts_ms == 0` has no
+    timestamp and therefore requires `date`.
+    """
+    event_key: str = Field(min_length=1, max_length=200)
+    ts_ms: int = Field(ge=0)
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    client: str = ""
+    model_id: str = Field(min_length=1)
+    provider_id: str | None = None
+    session_id: str | None = None
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    cache_read_tokens: int = Field(default=0, ge=0)
+    cache_write_tokens: int = Field(default=0, ge=0)
+    reasoning_tokens: int = Field(default=0, ge=0)
+    message_count: int = Field(default=1, ge=0)
+    cost_usd: float | None = None
+
+    @model_validator(mode="after")
+    def _require_date_when_no_ts(self) -> "UsageEvent":
+        if self.ts_ms == 0 and not self.date:
+            raise ValueError("date is required when ts_ms is 0")
+        return self
+
+
+class UsageEventsRequest(BaseModel):
+    """POST /api/usage/events body."""
+    source_id: str | None = None
+    events: list[UsageEvent] = Field(default_factory=list)
+    agent_version: str | None = None
+    tokscale_version: str | None = None
+    agent_platform: str | None = None
+    dry_run: bool = False
+    batch_id: str | None = None
+
+
+class UsageHourlyModel(BaseModel):
+    label: str
+    raw_ids: list[str]
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    total: int
+
+
+class UsageHourBucket(BaseModel):
+    hour: int
+    total: int
+    models: list[UsageHourlyModel]
+
+
+class UsageHourlyResponse(BaseModel):
+    date: str
+    has_events: bool
+    event_count: int
+    hours: list[UsageHourBucket]
+
+
+class UsageEventItem(BaseModel):
+    event_key: str
+    ts_ms: int
+    time: str
+    client: str
+    model_id: str
+    label: str
+    source_id: str
+    provider_id: str | None = None
+    session_id: str | None = None
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    total: int
+    message_count: int
+    cost_usd: float | None = None
+
+
+class UsageEventListResponse(BaseModel):
+    date: str
+    total: int
+    limit: int
+    offset: int
+    events: list[UsageEventItem]
+
+
 class UsageTimeseriesResponse(BaseModel):
     range_days: int
     generated_at: str

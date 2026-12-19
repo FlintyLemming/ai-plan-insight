@@ -8,7 +8,9 @@ All dates are UTC+8 calendar days, matching the reporter agents.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
+import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -28,7 +30,71 @@ CREATE TABLE IF NOT EXISTS usage_point (
     cache_write_tokens  INTEGER NOT NULL DEFAULT 0,
     reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
     updated_at          TEXT NOT NULL,
+    origin              TEXT NOT NULL DEFAULT 'legacy',
     PRIMARY KEY (date, source_id, model_id)
+)
+"""
+
+_CREATE_USAGE_EVENT = """
+CREATE TABLE IF NOT EXISTS usage_event (
+    source_id           TEXT NOT NULL,
+    event_key           TEXT NOT NULL,
+    ts_ms               INTEGER NOT NULL,
+    date                TEXT NOT NULL,
+    client              TEXT NOT NULL DEFAULT '',
+    model_id            TEXT NOT NULL,
+    provider_id         TEXT,
+    session_id          TEXT,
+    input_tokens        INTEGER NOT NULL,
+    output_tokens       INTEGER NOT NULL,
+    cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens  INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
+    message_count       INTEGER NOT NULL DEFAULT 1,
+    cost_usd            REAL,
+    agent_version       TEXT,
+    tokscale_version    TEXT,
+    agent_platform      TEXT,
+    batch_id            TEXT,
+    ingested_at         TEXT NOT NULL,
+    updated_at          TEXT NOT NULL,
+    PRIMARY KEY (source_id, event_key)
+)
+"""
+
+_CREATE_USAGE_EVENT_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_usage_event_source_date "
+    "ON usage_event (source_id, date)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_event_date ON usage_event (date)",
+)
+
+_CREATE_USAGE_POINT_ARCHIVE = """
+CREATE TABLE IF NOT EXISTS usage_point_archive (
+    date                TEXT NOT NULL,
+    source_id           TEXT NOT NULL,
+    model_id            TEXT NOT NULL,
+    input_tokens        INTEGER NOT NULL,
+    output_tokens       INTEGER NOT NULL,
+    cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens  INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
+    updated_at          TEXT NOT NULL,
+    archived_at         TEXT NOT NULL,
+    reason              TEXT,
+    PRIMARY KEY (date, source_id, model_id)
+)
+"""
+
+_CREATE_USAGE_EVENT_BATCH = """
+CREATE TABLE IF NOT EXISTS usage_event_batch (
+    batch_id            TEXT PRIMARY KEY,
+    source_id           TEXT NOT NULL,
+    received_at         TEXT NOT NULL,
+    event_count         INTEGER NOT NULL,
+    inserted            INTEGER NOT NULL,
+    updated             INTEGER NOT NULL,
+    unchanged           INTEGER NOT NULL,
+    dates               TEXT NOT NULL
 )
 """
 
@@ -62,6 +128,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
     """
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(_CREATE_USAGE_POINT)
+    conn.execute(_CREATE_USAGE_EVENT)
+    for stmt in _CREATE_USAGE_EVENT_INDEXES:
+        conn.execute(stmt)
+    conn.execute(_CREATE_USAGE_POINT_ARCHIVE)
+    conn.execute(_CREATE_USAGE_EVENT_BATCH)
     conn.execute(_CREATE_SOURCE)
     cols = {row[1] for row in conn.execute("PRAGMA table_info(source)")}
     if "frozen_before" not in cols:
@@ -88,6 +159,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
             conn.execute(
                 f"ALTER TABLE usage_point ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0"
             )
+    if "origin" not in usage_cols:
+        conn.execute(
+            "ALTER TABLE usage_point ADD COLUMN origin TEXT NOT NULL DEFAULT 'legacy'"
+        )
     conn.commit()
 
 
@@ -126,6 +201,10 @@ def upsert_points(
     so a replayed older payload cannot unfreeze anything.
 
     Returns (written, dropped). The caller is responsible for `conn.commit()`.
+
+    A date that is event-backed (has any `usage_event` rows for this source)
+    ignores legacy daily points entirely: they count as dropped and the
+    event-derived `usage_point` rows for that day are left untouched.
     """
     ts = now or datetime.now(UTC8).isoformat()
     row = conn.execute(
@@ -142,6 +221,10 @@ def upsert_points(
         else:
             by_date.setdefault(p["date"], []).append(p)
 
+    event_dates = _dates_with_events(conn, source_id, list(by_date))
+    for d in event_dates:
+        dropped += len(by_date.pop(d))
+
     written = 0
     for d, day_points in by_date.items():
         conn.execute(
@@ -152,15 +235,17 @@ def upsert_points(
             conn.execute(
                 "INSERT INTO usage_point "
                 "(date, source_id, model_id, input_tokens, output_tokens, "
-                " cache_read_tokens, cache_write_tokens, reasoning_tokens, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+                " updated_at, origin) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'legacy') "
                 "ON CONFLICT(date, source_id, model_id) DO UPDATE SET "
                 "input_tokens=excluded.input_tokens, "
                 "output_tokens=excluded.output_tokens, "
                 "cache_read_tokens=excluded.cache_read_tokens, "
                 "cache_write_tokens=excluded.cache_write_tokens, "
                 "reasoning_tokens=excluded.reasoning_tokens, "
-                "updated_at=excluded.updated_at",
+                "updated_at=excluded.updated_at, "
+                "origin='legacy'",
                 (
                     d,
                     source_id,
@@ -211,6 +296,756 @@ def upsert_points(
         ),
     )
     return written, dropped
+
+
+# ── per-message usage events ──────────────────────────────────
+
+_TOKEN_COLS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+)
+
+# Event fields compared to tell an idempotent re-send (unchanged) from a real
+# update. Batch-level metadata (agent/tokscale versions, batch_id) is stored
+# per row but not part of the comparison, so replaying the same event without
+# its original headers still counts as unchanged.
+_EVENT_STATE_KEYS = (
+    "ts_ms",
+    "date",
+    "client",
+    "model_id",
+    "provider_id",
+    "session_id",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+    "message_count",
+    "cost_usd",
+)
+
+_EVENT_SELECT_COLS = (
+    "event_key, ts_ms, date, client, model_id, provider_id, session_id, "
+    "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, "
+    "reasoning_tokens, message_count, cost_usd"
+)
+
+_KEY_CHUNK = 400
+
+
+def event_bucket_date(ts_ms: int, fallback_date: str | None = None) -> str:
+    """Resolve an event's UTC+8 calendar day.
+
+    `ts_ms > 0` derives the day from the timestamp (always wins over any
+    supplied date); `ts_ms == 0` has no timestamp so the caller-supplied date
+    is used.
+    """
+    if ts_ms > 0:
+        return datetime.fromtimestamp(ts_ms / 1000, UTC8).date().isoformat()
+    if not fallback_date:
+        raise ValueError("date is required when ts_ms is 0")
+    return fallback_date
+
+
+def _normalize_event(ev: Mapping[str, Any]) -> dict[str, Any]:
+    ts_ms = int(ev["ts_ms"])
+    return {
+        "event_key": ev["event_key"],
+        "ts_ms": ts_ms,
+        "date": event_bucket_date(ts_ms, ev.get("date")),
+        "client": ev.get("client") or "",
+        "model_id": ev["model_id"],
+        "provider_id": ev.get("provider_id"),
+        "session_id": ev.get("session_id"),
+        "input_tokens": int(ev.get("input_tokens", 0)),
+        "output_tokens": int(ev.get("output_tokens", 0)),
+        "cache_read_tokens": int(ev.get("cache_read_tokens", 0)),
+        "cache_write_tokens": int(ev.get("cache_write_tokens", 0)),
+        "reasoning_tokens": int(ev.get("reasoning_tokens", 0)),
+        "message_count": int(ev.get("message_count", 1)),
+        "cost_usd": ev.get("cost_usd"),
+    }
+
+
+def _dedup_events(events: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Normalize incoming events; a duplicate event_key in one batch is last-wins."""
+    out: dict[str, dict[str, Any]] = {}
+    for ev in events:
+        norm = _normalize_event(ev)
+        out[norm["event_key"]] = norm
+    return out
+
+
+def _fetch_events_by_keys(
+    conn: sqlite3.Connection, source_id: str, keys: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for i in range(0, len(keys), _KEY_CHUNK):
+        chunk = keys[i : i + _KEY_CHUNK]
+        placeholders = ", ".join("?" for _ in chunk)
+        cur = conn.execute(
+            f"SELECT {_EVENT_SELECT_COLS} FROM usage_event "
+            f"WHERE source_id = ? AND event_key IN ({placeholders})",
+            (source_id, *chunk),
+        )
+        for row in cur.fetchall():
+            d = dict(zip(("event_key", *_EVENT_STATE_KEYS), row))
+            out[d["event_key"]] = d
+    return out
+
+
+def _event_state(ev: Mapping[str, Any]) -> tuple:
+    return tuple(ev[k] for k in _EVENT_STATE_KEYS)
+
+
+def _dates_with_events(
+    conn: sqlite3.Connection, source_id: str, dates: Sequence[str]
+) -> set[str]:
+    out: set[str] = set()
+    for i in range(0, len(dates), _KEY_CHUNK):
+        chunk = dates[i : i + _KEY_CHUNK]
+        placeholders = ", ".join("?" for _ in chunk)
+        out.update(
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM usage_event "
+                f"WHERE source_id = ? AND date IN ({placeholders})",
+                (source_id, *chunk),
+            )
+        )
+    return out
+
+
+def _recompute_usage_point_day(
+    conn: sqlite3.Connection, source_id: str, day: str, now: str
+) -> None:
+    """Rebuild one (source, date) slice of `usage_point` from `usage_event`.
+
+    Legacy rows found on the day are snapshotted into `usage_point_archive`
+    (INSERT OR IGNORE, so repeated event writes never overwrite the original
+    legacy snapshot) before being replaced by the event aggregate.
+    """
+    legacy_rows = conn.execute(
+        "SELECT model_id, input_tokens, output_tokens, cache_read_tokens, "
+        "cache_write_tokens, reasoning_tokens, updated_at "
+        "FROM usage_point WHERE date = ? AND source_id = ? AND origin = 'legacy'",
+        (day, source_id),
+    ).fetchall()
+    if legacy_rows:
+        for row in legacy_rows:
+            conn.execute(
+                "INSERT OR IGNORE INTO usage_point_archive "
+                "(date, source_id, model_id, input_tokens, output_tokens, "
+                " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+                " updated_at, archived_at, reason) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (day, source_id, *row, now, "replaced_by_events"),
+            )
+        conn.execute(
+            "DELETE FROM usage_point WHERE date = ? AND source_id = ?",
+            (day, source_id),
+        )
+    else:
+        conn.execute(
+            "DELETE FROM usage_point WHERE date = ? AND source_id = ? AND origin = 'events'",
+            (day, source_id),
+        )
+
+    agg = conn.execute(
+        "SELECT model_id, SUM(input_tokens), SUM(output_tokens), "
+        "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
+        "FROM usage_event WHERE source_id = ? AND date = ? GROUP BY model_id",
+        (source_id, day),
+    ).fetchall()
+    for model_id, in_tok, out_tok, cr_tok, cw_tok, rs_tok in agg:
+        conn.execute(
+            "INSERT INTO usage_point "
+            "(date, source_id, model_id, input_tokens, output_tokens, "
+            " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+            " updated_at, origin) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'events') "
+            "ON CONFLICT(date, source_id, model_id) DO UPDATE SET "
+            "input_tokens=excluded.input_tokens, "
+            "output_tokens=excluded.output_tokens, "
+            "cache_read_tokens=excluded.cache_read_tokens, "
+            "cache_write_tokens=excluded.cache_write_tokens, "
+            "reasoning_tokens=excluded.reasoning_tokens, "
+            "updated_at=excluded.updated_at, "
+            "origin='events'",
+            (
+                day,
+                source_id,
+                model_id,
+                in_tok or 0,
+                out_tok or 0,
+                cr_tok or 0,
+                cw_tok or 0,
+                rs_tok or 0,
+                now,
+            ),
+        )
+
+
+def _event_row_totals_by_model(
+    conn: sqlite3.Connection,
+    source_id: str,
+    day: str,
+    *,
+    exclude_keys: set[str] | None = None,
+) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {}
+    cur = conn.execute(
+        "SELECT event_key, model_id, input_tokens, output_tokens, "
+        "cache_read_tokens, cache_write_tokens, reasoning_tokens "
+        "FROM usage_event WHERE source_id = ? AND date = ?",
+        (source_id, day),
+    )
+    for event_key, model_id, i, o, cr, cw, rs in cur.fetchall():
+        if exclude_keys and event_key in exclude_keys:
+            continue
+        slot = out.setdefault(model_id, [0, 0, 0, 0, 0])
+        slot[0] += i or 0
+        slot[1] += o or 0
+        slot[2] += cr or 0
+        slot[3] += cw or 0
+        slot[4] += rs or 0
+    return out
+
+
+def preview_events(
+    conn: sqlite3.Connection,
+    source_id: str,
+    events: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Compute the per-date diff an event batch would produce (no writes)."""
+    events_list = list(events)
+    dedup = _dedup_events(events_list)
+    existing = _fetch_events_by_keys(conn, source_id, list(dedup))
+    touched: set[str] = {ev["date"] for ev in dedup.values()}
+    for key, ev in dedup.items():
+        old = existing.get(key)
+        if old is not None and old["date"] != ev["date"]:
+            touched.add(old["date"])
+
+    incoming_keys = set(dedup)
+    dates_out: list[dict[str, Any]] = []
+    sum_old = 0
+    sum_new = 0
+    dates_changed = 0
+    for day in sorted(touched):
+        old_models: dict[str, list[int]] = {}
+        for model_id, i, o, cr, cw, rs in conn.execute(
+            "SELECT model_id, SUM(input_tokens), SUM(output_tokens), "
+            "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
+            "FROM usage_point WHERE source_id = ? AND date = ? GROUP BY model_id",
+            (source_id, day),
+        ).fetchall():
+            old_models[model_id] = [i or 0, o or 0, cr or 0, cw or 0, rs or 0]
+
+        new_models = _event_row_totals_by_model(
+            conn, source_id, day, exclude_keys=incoming_keys
+        )
+        for ev in dedup.values():
+            if ev["date"] != day:
+                continue
+            slot = new_models.setdefault(ev["model_id"], [0, 0, 0, 0, 0])
+            slot[0] += ev["input_tokens"]
+            slot[1] += ev["output_tokens"]
+            slot[2] += ev["cache_read_tokens"]
+            slot[3] += ev["cache_write_tokens"]
+            slot[4] += ev["reasoning_tokens"]
+
+        models_out: list[dict[str, Any]] = []
+        day_old = 0
+        day_new = 0
+        any_changed = False
+        for model_id in sorted(set(old_models) | set(new_models)):
+            old_vals = old_models.get(model_id, [0, 0, 0, 0, 0])
+            new_vals = new_models.get(model_id, [0, 0, 0, 0, 0])
+            old_total = sum(old_vals)
+            new_total = sum(new_vals)
+            in_old = model_id in old_models
+            in_new = model_id in new_models
+            if not in_old and in_new:
+                status = "new"
+            elif in_old and not in_new:
+                status = "removed"
+            elif old_vals != new_vals:
+                status = "changed"
+            else:
+                status = "unchanged"
+            if status != "unchanged":
+                any_changed = True
+            day_old += old_total
+            day_new += new_total
+            models_out.append(
+                {
+                    "model_id": model_id,
+                    "old_total": old_total,
+                    "new_total": new_total,
+                    "delta_total": new_total - old_total,
+                    "status": status,
+                }
+            )
+        if any_changed:
+            dates_changed += 1
+        sum_old += day_old
+        sum_new += day_new
+        dates_out.append(
+            {
+                "date": day,
+                "old_total": day_old,
+                "new_total": day_new,
+                "delta_total": day_new - day_old,
+                "models": models_out,
+            }
+        )
+
+    return {
+        "ok": True,
+        "dry_run": True,
+        "received": len(events_list),
+        "dates": dates_out,
+        "summary": {
+            "dates": len(dates_out),
+            "dates_changed": dates_changed,
+            "old_total": sum_old,
+            "new_total": sum_new,
+            "delta_total": sum_new - sum_old,
+        },
+    }
+
+
+def upsert_events(
+    conn: sqlite3.Connection,
+    source_id: str,
+    events: Iterable[Mapping[str, Any]],
+    *,
+    batch_id: str | None = None,
+    agent_version: str | None = None,
+    tokscale_version: str | None = None,
+    agent_platform: str | None = None,
+    last_ip: str | None = None,
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Idempotently apply one per-message event batch in the caller's transaction.
+
+    Bypasses `frozen_before` entirely (historical backfill is allowed). Re-sent
+    event keys update in place; every touched UTC+8 day is then re-aggregated
+    into `usage_point` with `origin='events'`. The caller commits.
+    """
+    ts = now or datetime.now(UTC8).isoformat()
+    batch = (batch_id or "").strip() or uuid.uuid4().hex
+    events_list = list(events)
+    dedup = _dedup_events(events_list)
+    existing = _fetch_events_by_keys(conn, source_id, list(dedup))
+
+    clean_agent_version = (agent_version or "").strip()[:64] or None
+    clean_tokscale_version = (tokscale_version or "").strip()[:64] or None
+    clean_agent_platform = (agent_platform or "").strip()[:64] or None
+    clean_ip = (last_ip or "").strip() or None
+
+    inserted = updated = unchanged = 0
+    touched: set[str] = set()
+    for key, ev in dedup.items():
+        day = ev["date"]
+        touched.add(day)
+        old = existing.get(key)
+        if old is None:
+            conn.execute(
+                "INSERT INTO usage_event "
+                "(source_id, event_key, ts_ms, date, client, model_id, "
+                " provider_id, session_id, input_tokens, output_tokens, "
+                " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+                " message_count, cost_usd, agent_version, tokscale_version, "
+                " agent_platform, batch_id, ingested_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    source_id,
+                    key,
+                    ev["ts_ms"],
+                    day,
+                    ev["client"],
+                    ev["model_id"],
+                    ev["provider_id"],
+                    ev["session_id"],
+                    ev["input_tokens"],
+                    ev["output_tokens"],
+                    ev["cache_read_tokens"],
+                    ev["cache_write_tokens"],
+                    ev["reasoning_tokens"],
+                    ev["message_count"],
+                    ev["cost_usd"],
+                    clean_agent_version,
+                    clean_tokscale_version,
+                    clean_agent_platform,
+                    batch,
+                    ts,
+                    ts,
+                ),
+            )
+            inserted += 1
+        else:
+            if old["date"] != day:
+                touched.add(old["date"])
+            if _event_state(old) == _event_state(ev):
+                unchanged += 1
+            else:
+                conn.execute(
+                    "UPDATE usage_event SET "
+                    "ts_ms=?, date=?, client=?, model_id=?, provider_id=?, "
+                    "session_id=?, input_tokens=?, output_tokens=?, "
+                    "cache_read_tokens=?, cache_write_tokens=?, "
+                    "reasoning_tokens=?, message_count=?, cost_usd=?, "
+                    "agent_version=COALESCE(?, agent_version), "
+                    "tokscale_version=COALESCE(?, tokscale_version), "
+                    "agent_platform=COALESCE(?, agent_platform), "
+                    "batch_id=?, updated_at=? "
+                    "WHERE source_id=? AND event_key=?",
+                    (
+                        ev["ts_ms"],
+                        day,
+                        ev["client"],
+                        ev["model_id"],
+                        ev["provider_id"],
+                        ev["session_id"],
+                        ev["input_tokens"],
+                        ev["output_tokens"],
+                        ev["cache_read_tokens"],
+                        ev["cache_write_tokens"],
+                        ev["reasoning_tokens"],
+                        ev["message_count"],
+                        ev["cost_usd"],
+                        clean_agent_version,
+                        clean_tokscale_version,
+                        clean_agent_platform,
+                        batch,
+                        ts,
+                        source_id,
+                        key,
+                    ),
+                )
+                updated += 1
+
+    dates_sorted = sorted(touched)
+    for day in dates_sorted:
+        _recompute_usage_point_day(conn, source_id, day, ts)
+
+    conn.execute(
+        "INSERT OR REPLACE INTO usage_event_batch "
+        "(batch_id, source_id, received_at, event_count, inserted, updated, "
+        " unchanged, dates) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            batch,
+            source_id,
+            ts,
+            len(events_list),
+            inserted,
+            updated,
+            unchanged,
+            json.dumps(dates_sorted),
+        ),
+    )
+
+    # Touch the source row exactly like a legacy report, but never
+    # frozen_before: events deliberately ignore the freeze watermark.
+    conn.execute(
+        "INSERT INTO source "
+        "(source_id, last_seen, last_ip, agent_version, tokscale_version, agent_platform) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(source_id) DO UPDATE SET "
+        "last_seen=excluded.last_seen, "
+        "last_ip=COALESCE(excluded.last_ip, source.last_ip), "
+        "agent_version=COALESCE(excluded.agent_version, source.agent_version), "
+        "tokscale_version=COALESCE(excluded.tokscale_version, source.tokscale_version), "
+        "agent_platform=COALESCE(excluded.agent_platform, source.agent_platform), "
+        "stale_dismissed_at=NULL, "
+        "hidden_at=NULL",
+        (
+            source_id,
+            ts,
+            clean_ip,
+            clean_agent_version,
+            clean_tokscale_version,
+            clean_agent_platform,
+        ),
+    )
+
+    return {
+        "ok": True,
+        "dry_run": False,
+        "batch_id": batch,
+        "received": len(events_list),
+        "inserted": inserted,
+        "updated": updated,
+        "unchanged": unchanged,
+        "dates": dates_sorted,
+    }
+
+
+def rollback_events(
+    conn: sqlite3.Connection,
+    source_id: str,
+    dates: Sequence[str] | None = None,
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Delete events (all dates when `dates` is None) and restore legacy state.
+
+    For every affected day the event-derived `usage_point` rows are deleted and
+    any archived legacy snapshot is restored with `origin='legacy'` and removed
+    from `usage_point_archive`. Raises KeyError for an unknown source.
+    """
+    source_exists = conn.execute(
+        "SELECT 1 FROM source WHERE source_id = ?", (source_id,)
+    ).fetchone()
+    has_events = conn.execute(
+        "SELECT 1 FROM usage_event WHERE source_id = ? LIMIT 1", (source_id,)
+    ).fetchone()
+    if not source_exists and not has_events:
+        raise KeyError(source_id)
+
+    if dates is None:
+        date_set: set[str] = set()
+        date_set.update(
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM usage_event WHERE source_id = ?",
+                (source_id,),
+            )
+        )
+        date_set.update(
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM usage_point "
+                "WHERE source_id = ? AND origin = 'events'",
+                (source_id,),
+            )
+        )
+        target_dates = sorted(date_set)
+    else:
+        target_dates = sorted(set(dates))
+
+    deleted_events = 0
+    restored_points = 0
+    deleted_event_points = 0
+    for day in target_dates:
+        cur = conn.execute(
+            "DELETE FROM usage_event WHERE source_id = ? AND date = ?",
+            (source_id, day),
+        )
+        deleted_events += cur.rowcount
+        cur = conn.execute(
+            "DELETE FROM usage_point "
+            "WHERE source_id = ? AND date = ? AND origin = 'events'",
+            (source_id, day),
+        )
+        deleted_event_points += cur.rowcount
+        archived = conn.execute(
+            "SELECT model_id, input_tokens, output_tokens, cache_read_tokens, "
+            "cache_write_tokens, reasoning_tokens, updated_at "
+            "FROM usage_point_archive WHERE source_id = ? AND date = ?",
+            (source_id, day),
+        ).fetchall()
+        for model_id, i, o, cr, cw, rs, upd in archived:
+            conn.execute(
+                "INSERT INTO usage_point "
+                "(date, source_id, model_id, input_tokens, output_tokens, "
+                " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+                " updated_at, origin) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'legacy') "
+                "ON CONFLICT(date, source_id, model_id) DO UPDATE SET "
+                "input_tokens=excluded.input_tokens, "
+                "output_tokens=excluded.output_tokens, "
+                "cache_read_tokens=excluded.cache_read_tokens, "
+                "cache_write_tokens=excluded.cache_write_tokens, "
+                "reasoning_tokens=excluded.reasoning_tokens, "
+                "updated_at=excluded.updated_at, "
+                "origin='legacy'",
+                (day, source_id, model_id, i, o, cr, cw, rs, upd),
+            )
+            restored_points += 1
+        if archived:
+            conn.execute(
+                "DELETE FROM usage_point_archive WHERE source_id = ? AND date = ?",
+                (source_id, day),
+            )
+
+    return {
+        "ok": True,
+        "deleted_events": deleted_events,
+        "affected_dates": target_dates,
+        "restored_points": restored_points,
+        "deleted_event_points": deleted_event_points,
+    }
+
+
+def query_hourly(
+    conn: sqlite3.Connection,
+    day: str,
+    alias_lookup: Mapping[str, str],
+    *,
+    source_id: str | None = None,
+) -> dict[str, Any]:
+    """24 UTC+8 hour buckets for `day`, alias-resolved per (hour, label)."""
+    where = "date = ?"
+    params: list[Any] = [day]
+    if source_id:
+        where += " AND source_id = ?"
+        params.append(source_id)
+    rows = conn.execute(
+        "SELECT ts_ms, model_id, input_tokens, output_tokens, cache_read_tokens, "
+        "cache_write_tokens, reasoning_tokens "
+        f"FROM usage_event WHERE {where}",
+        params,
+    ).fetchall()
+    buckets: dict[tuple[int, str], dict[str, Any]] = {}
+    hours: list[dict[str, Any]] = [
+        {"hour": h, "total": 0, "models": {}} for h in range(24)
+    ]
+    for ts_ms, model_id, i, o, cr, cw, rs in rows:
+        hour = 0 if not ts_ms else datetime.fromtimestamp(ts_ms / 1000, UTC8).hour
+        label = alias_lookup.get(model_id, model_id)
+        slot = buckets.setdefault(
+            (hour, label),
+            {
+                "raw_ids": set(),
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "reasoning_tokens": 0,
+                "total": 0,
+            },
+        )
+        i, o, cr, cw, rs = i or 0, o or 0, cr or 0, cw or 0, rs or 0
+        slot["raw_ids"].add(model_id)
+        slot["input_tokens"] += i
+        slot["output_tokens"] += o
+        slot["cache_read_tokens"] += cr
+        slot["cache_write_tokens"] += cw
+        slot["reasoning_tokens"] += rs
+        slot["total"] += i + o + cr + cw + rs
+    for (hour, label), slot in buckets.items():
+        hours[hour]["total"] += slot["total"]
+        hours[hour]["models"][label] = slot
+
+    hours_out: list[dict[str, Any]] = []
+    for h in hours:
+        models = [
+            {
+                "label": label,
+                "raw_ids": sorted(slot["raw_ids"]),
+                "input_tokens": slot["input_tokens"],
+                "output_tokens": slot["output_tokens"],
+                "cache_read_tokens": slot["cache_read_tokens"],
+                "cache_write_tokens": slot["cache_write_tokens"],
+                "reasoning_tokens": slot["reasoning_tokens"],
+                "total": slot["total"],
+            }
+            for label, slot in sorted(
+                h["models"].items(), key=lambda kv: (-kv[1]["total"], kv[0])
+            )
+        ]
+        hours_out.append({"hour": h["hour"], "total": h["total"], "models": models})
+
+    return {
+        "date": day,
+        "has_events": bool(rows),
+        "event_count": len(rows),
+        "hours": hours_out,
+    }
+
+
+def query_event_list(
+    conn: sqlite3.Connection,
+    day: str,
+    alias_lookup: Mapping[str, str],
+    *,
+    source_id: str | None = None,
+    model_id: str | None = None,
+    limit: int = 200,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Raw per-message events for `day`, ordered by (ts_ms, event_key)."""
+    limit = max(1, min(int(limit), 1000))
+    offset = max(0, int(offset))
+    clauses = ["date = ?"]
+    params: list[Any] = [day]
+    if source_id:
+        clauses.append("source_id = ?")
+        params.append(source_id)
+    if model_id:
+        clauses.append("model_id = ?")
+        params.append(model_id)
+    where = " AND ".join(clauses)
+    total = conn.execute(
+        f"SELECT COUNT(*) FROM usage_event WHERE {where}", params
+    ).fetchone()[0]
+    cur = conn.execute(
+        "SELECT event_key, ts_ms, client, model_id, source_id, provider_id, "
+        "session_id, input_tokens, output_tokens, cache_read_tokens, "
+        "cache_write_tokens, reasoning_tokens, message_count, cost_usd "
+        f"FROM usage_event WHERE {where} "
+        "ORDER BY ts_ms, event_key LIMIT ? OFFSET ?",
+        (*params, limit, offset),
+    )
+    day_date = date.fromisoformat(day)
+    events: list[dict[str, Any]] = []
+    for (
+        event_key,
+        ts_ms,
+        client,
+        raw_model_id,
+        ev_source_id,
+        provider_id,
+        session_id,
+        i,
+        o,
+        cr,
+        cw,
+        rs,
+        message_count,
+        cost_usd,
+    ) in cur.fetchall():
+        if ts_ms and ts_ms > 0:
+            dt = datetime.fromtimestamp(ts_ms / 1000, UTC8)
+        else:
+            # ts_ms == 0 carries no clock time; render midnight (hour 0) of
+            # the bucket day, matching the hourly endpoint's fallback.
+            dt = datetime(day_date.year, day_date.month, day_date.day, tzinfo=UTC8)
+        i, o, cr, cw, rs = i or 0, o or 0, cr or 0, cw or 0, rs or 0
+        events.append(
+            {
+                "event_key": event_key,
+                "ts_ms": ts_ms,
+                "time": dt.isoformat(),
+                "client": client,
+                "model_id": raw_model_id,
+                "label": alias_lookup.get(raw_model_id, raw_model_id),
+                "source_id": ev_source_id,
+                "provider_id": provider_id,
+                "session_id": session_id,
+                "input_tokens": i,
+                "output_tokens": o,
+                "cache_read_tokens": cr,
+                "cache_write_tokens": cw,
+                "reasoning_tokens": rs,
+                "total": i + o + cr + cw + rs,
+                "message_count": message_count,
+                "cost_usd": cost_usd,
+            }
+        )
+    return {
+        "date": day,
+        "total": int(total or 0),
+        "limit": limit,
+        "offset": offset,
+        "events": events,
+    }
 
 
 @dataclass

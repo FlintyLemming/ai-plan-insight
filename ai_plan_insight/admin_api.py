@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import closing as _closing
 from datetime import datetime
 from typing import Any
@@ -41,6 +42,7 @@ def closing_conn():
 
 
 MASK = "••••"
+_ROLLBACK_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def mask_secret(value: str) -> str:
@@ -428,6 +430,47 @@ async def unhide_usage_source(source_id: str):
     if not found:
         raise HTTPException(status_code=404, detail=f"上报来源 {source_id} 不存在")
     return {"ok": True}
+
+
+class UsageEventsRollbackRequest(BaseModel):
+    source_id: str
+    dates: list[str] | None = None
+
+
+@protected.post("/usage/events/rollback")
+async def rollback_usage_events(req: UsageEventsRollbackRequest):
+    """Undo event ingestion for one source (all dates when `dates` is null).
+
+    Deletes matching `usage_event` rows, drops event-derived `usage_point`
+    rows, and restores any archived legacy snapshot for each affected day.
+    """
+    if not (req.source_id or "").strip():
+        raise HTTPException(status_code=400, detail="source_id is required")
+    days: list[str] | None = None
+    if req.dates is not None:
+        days = []
+        for raw in req.dates:
+            if not isinstance(raw, str) or not _ROLLBACK_DATE_RE.fullmatch(raw):
+                raise HTTPException(status_code=400, detail=f"invalid date: {raw!r}")
+            try:
+                days.append(datetime.strptime(raw, "%Y-%m-%d").date().isoformat())
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"invalid date: {raw!r}")
+    try:
+        with closing_conn() as conn:
+            try:
+                result = usage_store.rollback_events(conn, req.source_id, days)
+            except KeyError:
+                raise HTTPException(
+                    status_code=404, detail=f"上报来源 {req.source_id} 不存在"
+                )
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("admin rollback events failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    return result
 
 
 # ── agent distribution & enrollment ───────────────────────────

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager, closing
@@ -24,7 +25,14 @@ from . import (
     pricing,
     usage_store,
 )
-from .api_schemas import UsageReportRequest, UsageTimeseriesResponse, UsageTimeseriesSource
+from .api_schemas import (
+    UsageEventListResponse,
+    UsageEventsRequest,
+    UsageHourlyResponse,
+    UsageReportRequest,
+    UsageTimeseriesResponse,
+    UsageTimeseriesSource,
+)
 from .config_service import ConfigService
 from .instance_config import DEFAULT_CONFIG_PATH, load_v2_config
 
@@ -321,6 +329,119 @@ async def report_usage(req: UsageReportRequest, request: Request):
         except Exception as e:
             logger.debug("skipping update hint on usage report: %s", e)
     return response_payload
+
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_date_param(value: str) -> str:
+    """Validate a strict `YYYY-MM-DD` calendar date; 422 on anything else."""
+    if not _DATE_RE.fullmatch(value or ""):
+        raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="invalid calendar date")
+
+
+def _build_update_hint(conn, request: Request) -> dict | None:
+    """Agent auto-update hint, same shape as the legacy report response."""
+    try:
+        agent_settings = config_store.get_agent_settings(conn)
+    except sqlite3.Error:
+        return None
+    if not (agent_settings and agent_settings.get("auto_update_enabled")):
+        return None
+    try:
+        svc = agent_releases.get_release_service(resolve_usage_db_path())
+        cached = svc.get_cached_status(agent_settings)
+        target_agent = str(
+            agent_settings.get("desired_agent_version")
+            or cached.get("resolved_agent_version")
+            or ""
+        )
+        target_tokscale = str(
+            agent_settings.get("desired_tokscale_version")
+            or cached.get("resolved_tokscale_version")
+            or ""
+        )
+        if target_agent or target_tokscale:
+            base_url = agent_scripts.resolve_public_base_url(
+                request, str(agent_settings.get("public_base_url") or "")
+            )
+            return {
+                "agent_version": target_agent,
+                "tokscale_version": target_tokscale,
+                "manifest_url": f"{base_url}/api/agent/manifest.json",
+            }
+    except Exception as e:
+        logger.debug("skipping update hint on usage events: %s", e)
+    return None
+
+
+@app.post("/api/usage/events")
+async def report_usage_events(req: UsageEventsRequest, request: Request):
+    """Ingest per-message usage events; bypasses `frozen_before` by design."""
+    if not req.source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+
+    cfg = _config_service.get().config if _config_service is not None else None
+    if cfg is None:
+        raise HTTPException(status_code=503, detail="config not available")
+    is_valid, reason = _verify_push_auth(request, req.source_id, cfg)
+    if not is_valid:
+        logger.warning("push auth failed for %s: %s", req.source_id, reason)
+    if cfg.enforce_push_auth and not is_valid:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    # Validate event dates up-front so a bad ts_ms==0 date is a 400/422, not a 500.
+    events = [ev.model_dump() for ev in req.events]
+    for ev in events:
+        if ev["ts_ms"] == 0 and ev.get("date"):
+            ev["date"] = _parse_date_param(ev["date"])
+
+    client_ip = _extract_client_ip(request)
+    agent_version = (
+        req.agent_version or request.headers.get("X-Agent-Version") or ""
+    ).strip() or None
+    tokscale_version = (
+        req.tokscale_version or request.headers.get("X-Tokscale-Version") or ""
+    ).strip() or None
+    agent_platform = (
+        req.agent_platform or request.headers.get("X-Agent-Platform") or ""
+    ).strip() or None
+
+    try:
+        with closing(_usage_conn()) as conn:
+            if req.dry_run:
+                payload = usage_store.preview_events(conn, req.source_id, events)
+            else:
+                payload = usage_store.upsert_events(
+                    conn,
+                    req.source_id,
+                    events,
+                    batch_id=req.batch_id,
+                    agent_version=agent_version,
+                    tokscale_version=tokscale_version,
+                    agent_platform=agent_platform,
+                    last_ip=client_ip,
+                )
+                usage_store.update_source_auth(
+                    conn,
+                    req.source_id,
+                    is_valid,
+                    datetime.now().astimezone().isoformat(),
+                )
+                conn.commit()
+                hint = _build_update_hint(conn, request)
+                if hint is not None:
+                    payload["update"] = hint
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("usage events report failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    return payload
 
 
 # ── agent distribution & enrollment (public) ──────────────────
@@ -738,26 +859,49 @@ def build_timeseries_response(
 async def usage_timeseries(
     days: int = 90,
     exclude_source_id: Annotated[list[str] | None, Query()] = None,
+    from_: Annotated[str | None, Query(alias="from")] = None,
+    to: Annotated[str | None, Query()] = None,
 ):
-    days = days if days in (7, 30, 90) else 90
-    end_date = datetime.now(usage_store.UTC8).date()
+    custom_range = from_ is not None or to is not None
+    if custom_range:
+        if from_ is None or to is None:
+            raise HTTPException(
+                status_code=422, detail="from and to must be provided together"
+            )
+        from_day = date.fromisoformat(_parse_date_param(from_))
+        to_day = date.fromisoformat(_parse_date_param(to))
+        if to_day < from_day:
+            raise HTTPException(status_code=422, detail="to must be >= from")
+        span = (to_day - from_day).days + 1
+        if span > 366:
+            raise HTTPException(status_code=422, detail="range must be <= 366 days")
+        range_days = span
+        end_date = to_day
+    else:
+        range_days = days if days in (7, 30, 90) else 90
+        end_date = datetime.now(usage_store.UTC8).date()
     cfg = _config_service.get().config if _config_service is not None else None
     alias_lookup = cfg.alias_lookup if cfg is not None else {}
     try:
         with closing(_usage_conn()) as conn:
             conn.execute("BEGIN")
+            # query_timeseries/list_timeseries_sources derive their inclusive
+            # window as [end_date - (range_days - 1), end_date], so passing the
+            # span with end_date=to yields exactly [from, to].
             rows = usage_store.query_timeseries(
                 conn,
-                days,
+                range_days,
                 alias_lookup,
                 exclude_source_ids=exclude_source_id or (),
                 end_date=end_date,
             )
-            sources = usage_store.list_timeseries_sources(conn, days, end_date=end_date)
+            sources = usage_store.list_timeseries_sources(
+                conn, range_days, end_date=end_date
+            )
     except Exception as e:
         logger.error("usage timeseries failed: %s", e)
         return UsageTimeseriesResponse(
-            range_days=days,
+            range_days=range_days,
             generated_at=datetime.now().astimezone().isoformat(),
             days=[],
             models=[],
@@ -770,12 +914,56 @@ async def usage_timeseries(
         # an admin-page save takes effect on the next refresh.
         overrides = pricing.overrides_from_config(cfg.model_prices) if cfg else {}
         price_of = pricing.with_overrides(_pricing_service.price_for, overrides)
-    response = build_timeseries_response(rows, days, price_of, end_date=end_date)
+    response = build_timeseries_response(rows, range_days, price_of, end_date=end_date)
     response.sources = [
         UsageTimeseriesSource(source_id=source_id, label=label)
         for source_id, label in sources
     ]
     return response
+
+
+@app.get("/api/usage/hourly", response_model=UsageHourlyResponse)
+async def usage_hourly(date_: Annotated[str, Query(alias="date")], source_id: str | None = None):
+    day = _parse_date_param(date_)
+    cfg = _config_service.get().config if _config_service is not None else None
+    alias_lookup = cfg.alias_lookup if cfg is not None else {}
+    try:
+        with closing(_usage_conn()) as conn:
+            payload = usage_store.query_hourly(
+                conn, day, alias_lookup, source_id=source_id or None
+            )
+    except Exception as e:
+        logger.error("usage hourly failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    return UsageHourlyResponse(**payload)
+
+
+@app.get("/api/usage/events", response_model=UsageEventListResponse)
+async def usage_events(
+    date_: Annotated[str, Query(alias="date")],
+    source_id: str | None = None,
+    model_id: str | None = None,
+    limit: int = 200,
+    offset: int = 0,
+):
+    day = _parse_date_param(date_)
+    cfg = _config_service.get().config if _config_service is not None else None
+    alias_lookup = cfg.alias_lookup if cfg is not None else {}
+    try:
+        with closing(_usage_conn()) as conn:
+            payload = usage_store.query_event_list(
+                conn,
+                day,
+                alias_lookup,
+                source_id=source_id or None,
+                model_id=model_id or None,
+                limit=limit,
+                offset=offset,
+            )
+    except Exception as e:
+        logger.error("usage events list failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    return UsageEventListResponse(**payload)
 
 
 # ── v2 endpoints ──────────────────────────────────────────────
