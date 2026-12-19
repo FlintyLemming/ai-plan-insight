@@ -133,6 +133,7 @@ class TestAuthGate:
         ("post", "/api/admin/password"),
         ("get", "/api/admin/sources"),
         ("get", "/api/admin/usage-sources"),
+        ("get", "/api/admin/usage/events/coverage"),
         ("put", "/api/admin/usage-sources/label"),
         ("post", "/api/admin/usage-sources/m1/dismiss-stale"),
         ("post", "/api/admin/usage-sources/m1/restore-stale"),
@@ -473,7 +474,11 @@ class TestUsageSources:
         assert admin.post("/api/admin/usage-sources/ghost/dismiss-stale").status_code == 404
         assert admin.post("/api/admin/usage-sources/ghost/restore-stale").status_code == 404
 
-    def test_hide_and_unhide_endpoints(self, admin, db):
+    def test_hide_and_unhide_endpoints(self, admin, db, monkeypatch):
+        # Keep the two timeseries snapshots deterministic: without a stub the
+        # background pricing prefetch can become ready between requests and
+        # change cost_usd fields.
+        monkeypatch.setattr(web, "_pricing_service", _StubPricing())
         today = datetime.now(UTC8).date().isoformat()
         stale_at = (datetime.now(UTC8) - timedelta(hours=30)).isoformat()
         with closing(sqlite3.connect(db)) as conn:

@@ -299,7 +299,8 @@ async def report_usage(req: UsageReportRequest, request: Request):
         raise HTTPException(status_code=500, detail=str(e))
     if dropped:
         logger.info(
-            "usage report from %s: dropped %d point(s) for frozen days", req.source_id, dropped
+            "usage report from %s: dropped %d point(s) for frozen or event-backed days",
+            req.source_id, dropped,
         )
 
     response_payload: dict = {"ok": True, "upserted": written, "dropped": dropped}

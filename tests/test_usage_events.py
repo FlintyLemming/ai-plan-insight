@@ -1,3 +1,4 @@
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -313,6 +314,36 @@ def test_events_validation_errors(usage_db):
     assert client.post("/api/usage/events", json={
         "source_id": "m1", "events": [_ev("e", 1000, model="")],
     }).status_code == 422
+
+
+def test_store_rejects_negative_ts_ms_matching_api_schema(tmp_path):
+    """Store-level writes mirror the API's `ts_ms >= 0` rule (ts_ms == 0 stays
+    valid with an explicit date); a direct negative timestamp is rejected."""
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        ok = usage_store.upsert_events(
+            conn, "m1", [_ev("zero", 0, date="2026-12-19")]
+        )
+        conn.commit()
+        assert ok["inserted"] == 1
+
+        for bad in (-1, -86400000):
+            with pytest.raises(ValueError, match="ts_ms"):
+                usage_store.upsert_events(
+                    conn, "m1", [_ev("neg", bad, date="2026-12-19")]
+                )
+            assert conn.in_transaction is False
+            with pytest.raises(ValueError, match="ts_ms"):
+                usage_store.preview_events(
+                    conn, "m1", [_ev("neg", bad, date="2026-12-19")]
+                )
+            with pytest.raises(ValueError, match="ts_ms"):
+                usage_store.event_bucket_date(bad, "2026-12-19")
+
+        assert conn.execute("SELECT COUNT(*) FROM usage_event").fetchone()[0] == 1
+    finally:
+        conn.close()
 
 
 # ── archive & replacement of legacy rows ──────────────────────
@@ -688,6 +719,193 @@ def test_rollback_null_dates_removes_all_source_events(usage_db, admin_client):
         assert conn.execute(
             "SELECT COUNT(*) FROM usage_point WHERE source_id='m2'"
         ).fetchone()[0] == 1
+
+
+def test_cross_day_event_correction_restores_archived_legacy_point(usage_db, admin_client):
+    """Moving an event_key to another day clears the old day's events; its
+    archived legacy snapshot must become the effective point again (not vanish),
+    and archive/coverage must stay consistent."""
+    client = admin_client
+    legacy_day = "2026-12-18"
+    new_day = "2026-12-19"
+
+    r = client.post("/api/usage/report", json={
+        "source_id": "m1",
+        "points": [{"date": legacy_day, "model_id": "model-a",
+                    "input_tokens": 1000, "output_tokens": 500}],
+    })
+    assert r.status_code == 200
+
+    ts_old = _utc8(2026, 12, 18, 9)
+    ts_new = _utc8(2026, 12, 19, 9)
+    r = client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e1", ts_old, model="model-a",
+                       input_tokens=10, output_tokens=5)],
+    })
+    assert r.status_code == 200
+    with closing(sqlite3.connect(usage_db)) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM usage_point_archive "
+            "WHERE source_id='m1' AND date=?",
+            (legacy_day,),
+        ).fetchone()[0] == 1
+
+    # Same event_key corrected to the next day.
+    r = client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e1", ts_new, model="model-a",
+                       input_tokens=10, output_tokens=5)],
+    })
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["inserted"], body["updated"], body["unchanged"]) == (0, 1, 0)
+    assert body["dates"] == [legacy_day, new_day]
+
+    with closing(sqlite3.connect(usage_db)) as conn:
+        events = conn.execute(
+            "SELECT event_key, date FROM usage_event WHERE source_id='m1'"
+        ).fetchall()
+        assert events == [("e1", new_day)]
+        points = conn.execute(
+            "SELECT date, model_id, input_tokens, output_tokens, origin "
+            "FROM usage_point WHERE source_id='m1' ORDER BY date, model_id"
+        ).fetchall()
+        assert points == [
+            (legacy_day, "model-a", 1000, 500, "legacy"),
+            (new_day, "model-a", 10, 5, "events"),
+        ]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM usage_point_archive WHERE source_id='m1'"
+        ).fetchone()[0] == 0
+
+    # Dashboard timeseries agrees with the effective usage_point rows.
+    ts = client.get(
+        "/api/usage/timeseries", params={"from": legacy_day, "to": new_day}
+    ).json()
+    by_date = {d["date"]: d for d in ts["days"]}
+    assert by_date[legacy_day]["models"][0]["total"] == 1500
+    assert by_date[legacy_day]["has_events"] is False
+    assert by_date[new_day]["models"][0]["total"] == 15
+    assert by_date[new_day]["has_events"] is True
+
+    # Coverage summary/detail agrees too (no archive-only contradiction).
+    cov = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "m1"}
+    ).json()
+    summary = cov["sources"][0]
+    assert summary["legacy_days"] == 1
+    assert summary["events_days"] == 1
+    assert summary["total_events"] == 1
+    assert summary["archived_rows"] == 0
+    assert summary["archived_days"] == 0
+    assert summary["first_event_date"] == new_day
+    assert summary["last_event_date"] == new_day
+    assert cov["days"] == [
+        {
+            "date": legacy_day, "origin": "legacy", "event_count": 0,
+            "archived_rows": 0,
+            "input_tokens": 1000, "output_tokens": 500,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "reasoning_tokens": 0, "total_tokens": 1500,
+        },
+        {
+            "date": new_day, "origin": "events", "event_count": 1,
+            "archived_rows": 0,
+            "input_tokens": 10, "output_tokens": 5,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "reasoning_tokens": 0, "total_tokens": 15,
+        },
+    ]
+
+
+def test_rollback_null_dates_includes_archive_only_day(usage_db, admin_client):
+    """`dates=None` must also cover days that only retain an archived legacy
+    snapshot (no events or origin='events' rows), restoring them to legacy."""
+    client = admin_client
+    archive_day = "2026-12-18"
+    event_day = "2026-12-19"
+    client.post("/api/usage/report", json={
+        "source_id": "m1",
+        "points": [{"date": archive_day, "model_id": "model-a",
+                    "input_tokens": 1000, "output_tokens": 500}],
+    })
+    # Simulate an archive-only day directly (the state older code could leave
+    # behind after a cross-day correction).
+    with closing(sqlite3.connect(usage_db)) as conn:
+        conn.execute(
+            "INSERT INTO usage_point_archive "
+            "(date, source_id, model_id, input_tokens, output_tokens, "
+            " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+            " updated_at, archived_at, reason) "
+            "VALUES (?, 'm1', 'model-a', 1000, 500, 0, 0, 0, ?, ?, ?)",
+            (archive_day, archive_day, event_day, "replaced_by_events"),
+        )
+        conn.execute(
+            "DELETE FROM usage_point WHERE source_id='m1' AND date=?",
+            (archive_day,),
+        )
+        conn.commit()
+    client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e1", _utc8(2026, 12, 19, 10),
+                       input_tokens=7, output_tokens=3)],
+    })
+
+    resp = client.post("/api/admin/usage/events/rollback", json={
+        "source_id": "m1", "dates": None,
+    })
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "ok": True,
+        "deleted_events": 1,
+        "affected_dates": [archive_day, event_day],
+        "restored_points": 1,
+        "deleted_event_points": 1,
+    }
+    with closing(sqlite3.connect(usage_db)) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM usage_point_archive WHERE source_id='m1'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT date, model_id, input_tokens, output_tokens, origin "
+            "FROM usage_point WHERE source_id='m1' ORDER BY date"
+        ).fetchall() == [(archive_day, "model-a", 1000, 500, "legacy")]
+
+    # Explicit `dates=[...]` restores an archive-only day too.
+    with closing(sqlite3.connect(usage_db)) as conn:
+        conn.execute(
+            "DELETE FROM usage_point WHERE source_id='m1' AND date=?",
+            (archive_day,),
+        )
+        conn.execute(
+            "INSERT INTO usage_point_archive "
+            "(date, source_id, model_id, input_tokens, output_tokens, "
+            " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+            " updated_at, archived_at, reason) "
+            "VALUES (?, 'm1', 'model-a', 1000, 500, 0, 0, 0, ?, ?, ?)",
+            (archive_day, archive_day, event_day, "replaced_by_events"),
+        )
+        conn.commit()
+    resp2 = client.post("/api/admin/usage/events/rollback", json={
+        "source_id": "m1", "dates": [archive_day],
+    })
+    assert resp2.status_code == 200
+    assert resp2.json() == {
+        "ok": True,
+        "deleted_events": 0,
+        "affected_dates": [archive_day],
+        "restored_points": 1,
+        "deleted_event_points": 0,
+    }
+    with closing(sqlite3.connect(usage_db)) as conn:
+        assert conn.execute(
+            "SELECT date, model_id, input_tokens, output_tokens, origin "
+            "FROM usage_point WHERE source_id='m1'"
+        ).fetchall() == [(archive_day, "model-a", 1000, 500, "legacy")]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM usage_point_archive WHERE source_id='m1'"
+        ).fetchone()[0] == 0
 
 
 def test_rollback_unknown_source_404_and_bad_date_400(usage_db, admin_client):
@@ -1170,3 +1388,664 @@ def test_events_endpoint_soft_auth_records_invalid(tmp_path, monkeypatch):
         row = usage_store.get_source_auth_status(conn)
         assert row[0]["auth_valid"] is False
         assert row[0]["last_auth_at"] is not None
+
+
+# ── write transaction hardening ───────────────────────────────
+
+
+def _fresh_store(tmp_path):
+    db = tmp_path / "txn.db"
+    usage_store.init_db(db)
+    return db
+
+
+def test_upsert_points_holds_immediate_write_txn_before_read_check(tmp_path, monkeypatch):
+    """A legacy report must take the write lock before checking event-backed
+    dates; otherwise a concurrent event batch could commit between the SELECT
+    and the legacy write and then be overwritten by the legacy rows."""
+    db = _fresh_store(tmp_path)
+    conn1 = sqlite3.connect(db, timeout=5)
+    conn2 = sqlite3.connect(db, timeout=0.05)
+    ev = _ev("e1", _utc8(2026, 12, 19, 10), input_tokens=100, output_tokens=0)
+    raced: dict[str, object] = {}
+    real_dates = usage_store._dates_with_events
+
+    def racing_dates(conn, source_id, dates):
+        try:
+            usage_store.upsert_events(conn2, source_id, [ev])
+            conn2.commit()
+            raced["ok"] = True
+        except sqlite3.OperationalError as exc:
+            raced["locked"] = str(exc)
+        return real_dates(conn, source_id, dates)
+
+    monkeypatch.setattr(usage_store, "_dates_with_events", racing_dates)
+    try:
+        written, dropped = usage_store.upsert_points(
+            conn1,
+            "m1",
+            [{"date": "2026-12-19", "model_id": "glm-5.2",
+              "input_tokens": 999, "output_tokens": 0}],
+        )
+        conn1.commit()
+    finally:
+        conn1.close()
+        conn2.close()
+
+    assert "locked" in raced and "ok" not in raced
+    assert (written, dropped) == (1, 0)
+    with closing(sqlite3.connect(db)) as conn:
+        pt = conn.execute(
+            "SELECT input_tokens, origin FROM usage_point "
+            "WHERE source_id='m1' AND date='2026-12-19'"
+        ).fetchone()
+    assert pt == (999, "legacy")
+
+
+def test_upsert_points_rolls_back_own_transaction_on_error(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute(
+            "INSERT INTO usage_point "
+            "(date, source_id, model_id, input_tokens, output_tokens, updated_at, origin) "
+            "VALUES ('2026-12-19', 'm1', 'old-model', 5, 0, '2026-12-19', 'legacy')"
+        )
+        conn.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            usage_store.upsert_points(
+                conn,
+                "m1",
+                [
+                    {"date": "2026-12-19", "model_id": "new-model",
+                     "input_tokens": 10, "output_tokens": 0},
+                    {"date": "2026-12-19", "model_id": None,
+                     "input_tokens": 1, "output_tokens": 0},
+                ],
+            )
+        assert conn.in_transaction is False
+        rows = conn.execute(
+            "SELECT model_id, input_tokens, origin FROM usage_point WHERE source_id='m1'"
+        ).fetchall()
+        assert rows == [("old-model", 5, "legacy")]
+        # the lock was released, so another writer can start immediately
+        other = sqlite3.connect(db, timeout=0.05)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+        finally:
+            other.close()
+    finally:
+        conn.close()
+
+
+def test_upsert_events_rolls_back_own_transaction_on_error(tmp_path, monkeypatch):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("recompute failed")
+
+    monkeypatch.setattr(usage_store, "_recompute_usage_point_day", boom)
+    try:
+        with pytest.raises(RuntimeError):
+            usage_store.upsert_events(conn, "m1", [_ev("e1", _utc8(2026, 12, 19, 10))])
+        assert conn.in_transaction is False
+        assert conn.execute("SELECT COUNT(*) FROM usage_event").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM source").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_rollback_events_rolls_back_own_transaction_on_error(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        usage_store.upsert_points(conn, "m1", [
+            {"date": "2026-12-19", "model_id": "model-a",
+             "input_tokens": 100, "output_tokens": 50},
+        ])
+        conn.commit()
+        usage_store.upsert_events(conn, "m1", [
+            _ev("e1", _utc8(2026, 12, 19, 10), model="model-a", input_tokens=10),
+        ])
+        conn.commit()
+        conn.execute(
+            "CREATE TRIGGER fail_restore BEFORE INSERT ON usage_point "
+            "WHEN NEW.origin = 'legacy' BEGIN SELECT RAISE(ABORT, 'restore blocked'); END"
+        )
+        conn.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            usage_store.rollback_events(conn, "m1", ["2026-12-19"])
+        assert conn.in_transaction is False
+        assert conn.execute(
+            "SELECT COUNT(*) FROM usage_event WHERE source_id='m1'"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT origin FROM usage_point WHERE source_id='m1'"
+        ).fetchone()[0] == "events"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM usage_point_archive WHERE source_id='m1'"
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_write_paths_use_begin_immediate_and_join_caller_txn(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    sqls: list[str] = []
+    conn.set_trace_callback(sqls.append)
+    try:
+        usage_store.upsert_points(conn, "m1", [])
+        conn.commit()
+        assert any(s.strip().upper().startswith("BEGIN IMMEDIATE") for s in sqls)
+        sqls.clear()
+
+        usage_store.upsert_events(conn, "m1", [_ev("e1", _utc8(2026, 12, 19, 1))])
+        conn.commit()
+        assert any(s.strip().upper().startswith("BEGIN IMMEDIATE") for s in sqls)
+        sqls.clear()
+
+        usage_store.rollback_events(conn, "m1", ["2026-12-19"])
+        conn.commit()
+        assert any(s.strip().upper().startswith("BEGIN IMMEDIATE") for s in sqls)
+        sqls.clear()
+
+        # dry_run preview never opens a write transaction
+        usage_store.preview_events(conn, "m1", [_ev("e2", _utc8(2026, 12, 19, 2))])
+        assert not any("BEGIN IMMEDIATE" in s.upper() for s in sqls)
+        assert conn.in_transaction is False
+
+        # a caller-owned transaction is joined rather than restarted
+        conn.set_trace_callback(None)
+        conn.execute("BEGIN")
+        usage_store.upsert_points(conn, "m2", [])
+        assert conn.in_transaction is True
+        conn.rollback()
+        assert conn.execute(
+            "SELECT COUNT(*) FROM source WHERE source_id='m2'"
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+# ── event indexes & SQL hourly aggregation ────────────────────
+
+_NEW_EVENT_INDEXES = {
+    "idx_usage_event_date_ts_key",
+    "idx_usage_event_source_date_ts_key",
+    "idx_usage_event_date_hourly",
+}
+
+
+def test_init_schema_creates_and_backfills_event_query_indexes(tmp_path):
+    db = tmp_path / "old.db"
+    with closing(sqlite3.connect(db)) as conn:
+        usage_store.init_schema(conn)
+        for name in _NEW_EVENT_INDEXES:
+            conn.execute(f"DROP INDEX IF EXISTS {name}")
+        conn.commit()
+        before = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert not (_NEW_EVENT_INDEXES & before)
+
+        usage_store.init_schema(conn)  # existing DB upgraded in place
+        after = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert _NEW_EVENT_INDEXES <= after
+
+        usage_store.init_schema(conn)  # idempotent
+        again = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert again == after
+
+
+def test_event_query_plans_use_new_indexes(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        hour_sql = usage_store._EVENT_HOUR_SQL
+
+        def plan(sql, params=()):
+            return " | ".join(
+                r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql, params)
+            )
+
+        p_list = plan(
+            "SELECT event_key, ts_ms FROM usage_event WHERE date = ? "
+            "ORDER BY ts_ms, event_key LIMIT 200 OFFSET 0",
+            ("2026-12-19",),
+        )
+        assert "idx_usage_event_date_ts_key" in p_list
+        assert "TEMP B-TREE" not in p_list
+
+        p_src = plan(
+            "SELECT event_key, ts_ms FROM usage_event WHERE date = ? AND source_id = ? "
+            "ORDER BY ts_ms, event_key LIMIT 200 OFFSET 0",
+            ("2026-12-19", "m1"),
+        )
+        assert "idx_usage_event_source_date_ts_key" in p_src
+        assert "TEMP B-TREE" not in p_src
+
+        p_hourly = plan(
+            "SELECT " + hour_sql + " AS hour, model_id, COUNT(*), "
+            "COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
+            "COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_write_tokens), 0), "
+            "COALESCE(SUM(reasoning_tokens), 0) "
+            "FROM usage_event WHERE date = ? GROUP BY hour, model_id",
+            ("2026-12-19",),
+        )
+        assert "COVERING INDEX idx_usage_event_date_hourly" in p_hourly
+
+        p_count = plan(
+            "SELECT date, COUNT(*) FROM usage_event WHERE date BETWEEN ? AND ? GROUP BY date",
+            ("2026-12-18", "2026-12-19"),
+        )
+        assert "idx_usage_event_date" in p_count
+    finally:
+        conn.close()
+
+
+def test_query_hourly_aggregates_in_sql_not_python(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        usage_store.upsert_events(conn, "m1", [
+            _ev("a", _utc8(2026, 12, 19, 9, 15), model="claude-opus-5-5",
+                input_tokens=100, output_tokens=10),
+            _ev("b", _utc8(2026, 12, 19, 9, 45), model="opus-alias",
+                input_tokens=50, output_tokens=0),
+        ])
+        conn.commit()
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        usage_store.query_hourly(
+            conn, "2026-12-19",
+            {"claude-opus-5-5": "Opus", "opus-alias": "Opus"},
+        )
+        sql = "\n".join(statements).upper()
+        assert "GROUP BY" in sql
+        assert "SUM(INPUT_TOKENS)" in sql
+        assert "COUNT(*)" in sql
+    finally:
+        conn.close()
+
+
+def test_query_hourly_utc8_midnight_and_hour_boundaries(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        before_midnight = _utc8(2026, 12, 18, 23, 59, 59) + 999
+        at_midnight = _utc8(2026, 12, 19, 0, 0, 0)
+        late = _utc8(2026, 12, 19, 23, 59, 59) + 999
+        next_midnight = _utc8(2026, 12, 20, 0, 0, 0)
+        usage_store.upsert_events(conn, "m1", [
+            _ev("prev", before_midnight, input_tokens=1, output_tokens=0),
+            _ev("mid", at_midnight, input_tokens=2, output_tokens=0),
+            _ev("late", late, input_tokens=4, output_tokens=0),
+            _ev("next", next_midnight, input_tokens=8, output_tokens=0),
+            _ev("zero", 0, date="2026-12-19", input_tokens=16, output_tokens=0),
+        ])
+        conn.commit()
+
+        day = usage_store.query_hourly(conn, "2026-12-19", {})
+        assert day["has_events"] is True
+        assert day["event_count"] == 3
+        by_hour = {h["hour"]: h for h in day["hours"]}
+        assert by_hour[0]["total"] == 2 + 16  # midnight event + ts_ms == 0
+        assert by_hour[23]["total"] == 4
+        assert sum(h["total"] for h in day["hours"]) == 22
+
+        prev = usage_store.query_hourly(conn, "2026-12-18", {})
+        assert prev["event_count"] == 1
+        assert prev["hours"][23]["total"] == 1
+        assert prev["hours"][0]["total"] == 0
+
+        nxt = usage_store.query_hourly(conn, "2026-12-20", {})
+        assert nxt["event_count"] == 1
+        assert nxt["hours"][0]["total"] == 8
+    finally:
+        conn.close()
+
+
+def test_event_hour_sql_maps_null_and_non_positive_ts_to_hour_zero(tmp_path):
+    """`_EVENT_HOUR_SQL` defensively buckets NULL / negative timestamps into
+    hour 0 (matching `query_event_list` and ts_ms == 0), even though the write
+    path rejects negative ts_ms."""
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        sql = usage_store._EVENT_HOUR_SQL
+        for ts in (None, 0, -1, -86400000):
+            hour = conn.execute(
+                f"SELECT {sql} FROM (SELECT ? AS ts_ms)", (ts,)
+            ).fetchone()[0]
+            assert hour == 0
+        ts9 = _utc8(2026, 12, 19, 9, 30)
+        assert conn.execute(
+            f"SELECT {sql} FROM (SELECT ? AS ts_ms)", (ts9,)
+        ).fetchone()[0] == 9
+    finally:
+        conn.close()
+
+
+def test_query_hourly_alias_merge_multi_source_and_token_breakdown(tmp_path):
+    db = _fresh_store(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        ts9 = _utc8(2026, 12, 19, 9, 30)
+        ts10 = _utc8(2026, 12, 19, 10, 0)
+        usage_store.upsert_events(conn, "m1", [
+            _ev("a", ts9, model="claude-opus-5-5", input_tokens=100, output_tokens=10,
+                cache_read_tokens=20, cache_write_tokens=3, reasoning_tokens=1),
+            _ev("b", ts9, model="opus-alias", input_tokens=50, output_tokens=0),
+            _ev("tie", ts10, model="zeta", input_tokens=10, output_tokens=0),
+        ])
+        usage_store.upsert_events(conn, "m2", [
+            _ev("c", ts9, model="glm-5.2", input_tokens=1, output_tokens=1),
+            _ev("d", ts10, model="alpha", input_tokens=10, output_tokens=0),
+        ])
+        conn.commit()
+        alias = {"claude-opus-5-5": "Opus", "opus-alias": "Opus"}
+
+        both = usage_store.query_hourly(conn, "2026-12-19", alias)
+        h9 = both["hours"][9]
+        assert h9["total"] == 100 + 10 + 20 + 3 + 1 + 50 + 1 + 1
+        assert [m["label"] for m in h9["models"]] == ["Opus", "glm-5.2"]
+        opus = h9["models"][0]
+        assert opus["raw_ids"] == ["claude-opus-5-5", "opus-alias"]
+        assert (
+            opus["input_tokens"], opus["output_tokens"],
+            opus["cache_read_tokens"], opus["cache_write_tokens"],
+            opus["reasoning_tokens"], opus["total"],
+        ) == (150, 10, 20, 3, 1, 184)
+        # hour 10: equal totals sort by label
+        assert [m["label"] for m in both["hours"][10]["models"]] == ["alpha", "zeta"]
+
+        only_m1 = usage_store.query_hourly(conn, "2026-12-19", alias, source_id="m1")
+        assert only_m1["event_count"] == 3
+        assert {m["label"] for m in only_m1["hours"][9]["models"]} == {"Opus"}
+        assert only_m1["hours"][10]["total"] == 10
+
+        no_m1 = usage_store.query_hourly(
+            conn, "2026-12-19", alias, exclude_source_ids=["m1"]
+        )
+        assert no_m1["event_count"] == 2
+        assert no_m1["hours"][9]["models"][0]["label"] == "glm-5.2"
+        assert no_m1["hours"][10]["models"][0]["label"] == "alpha"
+
+        none = usage_store.query_hourly(
+            conn, "2026-12-19", alias, exclude_source_ids=["m1", "m2"]
+        )
+        assert none["has_events"] is False and none["event_count"] == 0
+        assert all(h["total"] == 0 and h["models"] == [] for h in none["hours"])
+    finally:
+        conn.close()
+
+
+# ── admin event coverage endpoint ─────────────────────────────
+
+
+def test_coverage_endpoint_requires_admin(usage_db):
+    seed_admin_password(usage_db)
+    client = TestClient(web.app)
+    assert client.get("/api/admin/usage/events/coverage").status_code == 401
+
+
+def test_coverage_summary_and_daily_detail(usage_db, admin_client):
+    client = admin_client
+    day17, day18, day19 = "2026-12-17", "2026-12-18", "2026-12-19"
+
+    # m1: legacy-only day17, backfilled day18 (legacy -> archive + events),
+    # events-only day19.
+    r = client.post("/api/usage/report", json={
+        "source_id": "m1", "reported_at": day17,
+        "points": [{"date": day17, "model_id": "model-a",
+                    "input_tokens": 100, "output_tokens": 50}],
+    })
+    assert r.status_code == 200
+    client.post("/api/usage/report", json={
+        "source_id": "m1",
+        "points": [{"date": day18, "model_id": "model-a",
+                    "input_tokens": 1000, "output_tokens": 500}],
+    })
+    r = client.post("/api/usage/events", json={
+        "source_id": "m1", "batch_id": "batch-m1-day18",
+        "events": [
+            _ev("e1", _utc8(2026, 12, 18, 9), model="model-a",
+                input_tokens=10, output_tokens=5, cache_read_tokens=2,
+                cache_write_tokens=1, reasoning_tokens=3),
+            _ev("e2", _utc8(2026, 12, 18, 10), model="model-b",
+                input_tokens=20, output_tokens=7),
+        ],
+    })
+    assert r.status_code == 200
+    r = client.post("/api/usage/events", json={
+        "source_id": "m1", "batch_id": "batch-m1-day19",
+        "events": [_ev("e3", _utc8(2026, 12, 19, 11), model="model-a",
+                       input_tokens=7, output_tokens=3)],
+    })
+    assert r.status_code == 200
+    assert client.put("/api/admin/usage-sources/label", json={
+        "source_id": "m1", "label": "MacBook",
+    }).status_code == 200
+
+    # m2: events-only day19
+    client.post("/api/usage/events", json={
+        "source_id": "m2", "batch_id": "batch-m2-day19",
+        "events": [_ev("e4", _utc8(2026, 12, 19, 12), model="model-c",
+                       input_tokens=5, output_tokens=5)],
+    })
+
+    resp = client.get("/api/admin/usage/events/coverage")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source_id"] is None
+    assert body["days"] == []
+    assert [s["source_id"] for s in body["sources"]] == ["m1", "m2"]
+    m1, m2 = body["sources"]
+
+    assert m1 == {
+        "source_id": "m1",
+        "label": "MacBook",
+        "legacy_days": 1,
+        "events_days": 2,
+        "total_events": 3,
+        "first_event_date": day18,
+        "last_event_date": day19,
+        "archived_rows": 1,
+        "archived_days": 1,
+        "frozen_before": day17,
+        "batch_count": 2,
+        "last_batch_at": m1["last_batch_at"],
+        "last_batch_id": "batch-m1-day19",
+    }
+    assert m1["last_batch_at"] is not None
+    assert m2["source_id"] == "m2"
+    assert m2["label"] is None
+    assert m2["legacy_days"] == 0
+    assert m2["events_days"] == 1
+    assert m2["total_events"] == 1
+    assert m2["first_event_date"] == day19
+    assert m2["last_event_date"] == day19
+    assert m2["archived_rows"] == 0
+    assert m2["archived_days"] == 0
+    assert m2["frozen_before"] is None
+    assert m2["batch_count"] == 1
+    assert m2["last_batch_id"] == "batch-m2-day19"
+
+    detail = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "m1"}
+    ).json()
+    assert detail["source_id"] == "m1"
+    assert detail["sources"] == [m1]
+    assert detail["days"] == [
+        {
+            "date": day17, "origin": "legacy", "event_count": 0,
+            "archived_rows": 0,
+            "input_tokens": 100, "output_tokens": 50,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "reasoning_tokens": 0, "total_tokens": 150,
+        },
+        {
+            "date": day18, "origin": "mixed", "event_count": 2,
+            "archived_rows": 1,
+            "input_tokens": 30, "output_tokens": 12,
+            "cache_read_tokens": 2, "cache_write_tokens": 1,
+            "reasoning_tokens": 3, "total_tokens": 48,
+        },
+        {
+            "date": day19, "origin": "events", "event_count": 1,
+            "archived_rows": 0,
+            "input_tokens": 7, "output_tokens": 3,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "reasoning_tokens": 0, "total_tokens": 10,
+        },
+    ]
+
+    detail_m2 = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "m2"}
+    ).json()
+    assert detail_m2["sources"] == [m2]
+    assert detail_m2["days"] == [
+        {
+            "date": day19, "origin": "events", "event_count": 1,
+            "archived_rows": 0,
+            "input_tokens": 5, "output_tokens": 5,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "reasoning_tokens": 0, "total_tokens": 10,
+        },
+    ]
+
+    assert client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "ghost"}
+    ).status_code == 404
+    # empty source_id behaves like no filter
+    all_again = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": ""}
+    ).json()
+    assert [s["source_id"] for s in all_again["sources"]] == ["m1", "m2"]
+    assert all_again["days"] == []
+
+
+def test_coverage_reflects_rollback(usage_db, admin_client):
+    client = admin_client
+    day = "2026-12-18"
+    client.post("/api/usage/report", json={
+        "source_id": "m1",
+        "points": [{"date": day, "model_id": "model-a",
+                    "input_tokens": 100, "output_tokens": 50}],
+    })
+    client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e1", _utc8(2026, 12, 18, 9), model="model-a",
+                       input_tokens=10, output_tokens=5)],
+    })
+    before = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "m1"}
+    ).json()
+    assert before["sources"][0]["events_days"] == 1
+    assert before["sources"][0]["archived_rows"] == 1
+    assert before["days"][0]["origin"] == "mixed"
+
+    rb = client.post("/api/admin/usage/events/rollback", json={
+        "source_id": "m1", "dates": [day],
+    })
+    assert rb.status_code == 200
+    assert rb.json() == {
+        "ok": True,
+        "deleted_events": 1,
+        "affected_dates": [day],
+        "restored_points": 1,
+        "deleted_event_points": 1,
+    }
+
+    after = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "m1"}
+    ).json()
+    assert after["sources"][0]["legacy_days"] == 1
+    assert after["sources"][0]["events_days"] == 0
+    assert after["sources"][0]["total_events"] == 0
+    assert after["sources"][0]["first_event_date"] is None
+    assert after["sources"][0]["last_event_date"] is None
+    assert after["sources"][0]["archived_rows"] == 0
+    assert after["days"] == [
+        {
+            "date": day, "origin": "legacy", "event_count": 0,
+            "archived_rows": 0,
+            "input_tokens": 100, "output_tokens": 50,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "reasoning_tokens": 0, "total_tokens": 150,
+        },
+    ]
+
+
+def test_coverage_source_id_whitespace_handling(usage_db, admin_client):
+    """Blank/whitespace-only `source_id` means no filter, but a real source id
+    with leading/trailing spaces is preserved verbatim instead of stripped."""
+    client = admin_client
+    spaced_id = " laptop m1 "
+    day = "2026-12-18"
+    r = client.post("/api/usage/report", json={
+        "source_id": spaced_id,
+        "points": [{"date": day, "model_id": "model-a",
+                    "input_tokens": 10, "output_tokens": 5}],
+    })
+    assert r.status_code == 200
+
+    exact = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": spaced_id}
+    )
+    assert exact.status_code == 200
+    body = exact.json()
+    assert body["source_id"] == spaced_id
+    assert [s["source_id"] for s in body["sources"]] == [spaced_id]
+    assert body["sources"][0]["legacy_days"] == 1
+    assert len(body["days"]) == 1
+    assert body["days"][0]["date"] == day
+
+    # Whitespace-only still behaves like no filter.
+    blank = client.get(
+        "/api/admin/usage/events/coverage", params={"source_id": "   "}
+    )
+    assert blank.status_code == 200
+    blank_body = blank.json()
+    assert blank_body["source_id"] is None
+    assert blank_body["days"] == []
+    assert [s["source_id"] for s in blank_body["sources"]] == [spaced_id]
+
+    # The old stripping behavior would miss the real source and 404.
+    stripped = client.get(
+        "/api/admin/usage/events/coverage",
+        params={"source_id": spaced_id.strip()},
+    )
+    assert stripped.status_code == 404
+
+
+def test_report_usage_dropped_log_mentions_event_backed_days(usage_db, caplog):
+    client = TestClient(web.app)
+    day = "2026-12-19"
+    client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e1", _utc8(2026, 12, 19, 10))],
+    })
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="ai_plan_insight.web"):
+        r = client.post("/api/usage/report", json={
+            "source_id": "m1",
+            "points": [{"date": day, "model_id": "glm-5.2",
+                        "input_tokens": 1, "output_tokens": 0}],
+        })
+    assert r.json()["dropped"] == 1
+    messages = [
+        rec.getMessage() for rec in caplog.records
+        if rec.name == "ai_plan_insight.web"
+    ]
+    assert any(
+        "dropped 1 point(s)" in m and "frozen or event-backed" in m
+        for m in messages
+    ), messages

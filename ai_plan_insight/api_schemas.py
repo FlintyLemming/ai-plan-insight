@@ -400,3 +400,45 @@ class UsageTimeseriesResponse(BaseModel):
     models: list[UsageModelSummary]
     all_models: list[UsageModelSummary] = []
     sources: list[UsageTimeseriesSource] = Field(default_factory=list)
+
+
+class UsageEventCoverageDay(BaseModel):
+    """One UTC+8 day of a source's legacy/event coverage.
+
+    `origin` is ``legacy`` (only legacy daily rows), ``events`` (event-backed
+    with no legacy history on the day), or ``mixed`` (events plus a live or
+    archived legacy snapshot). Token sums come from the effective
+    `usage_point` rows for the day.
+    """
+    date: str
+    origin: Literal["legacy", "events", "mixed"]
+    event_count: int = 0
+    archived_rows: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+
+
+class UsageEventCoverageSource(BaseModel):
+    source_id: str
+    label: str | None = None
+    legacy_days: int = 0
+    events_days: int = 0
+    total_events: int = 0
+    first_event_date: str | None = None
+    last_event_date: str | None = None
+    archived_rows: int = 0
+    archived_days: int = 0
+    frozen_before: str | None = None
+    batch_count: int = 0
+    last_batch_at: str | None = None
+    last_batch_id: str | None = None
+
+
+class UsageEventCoverageResponse(BaseModel):
+    sources: list[UsageEventCoverageSource] = Field(default_factory=list)
+    source_id: str | None = None
+    days: list[UsageEventCoverageDay] = Field(default_factory=list)

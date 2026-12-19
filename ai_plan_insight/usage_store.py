@@ -8,15 +8,49 @@ All dates are UTC+8 calendar days, matching the reporter agents.
 """
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 UTC8 = timezone(timedelta(hours=8))
+
+
+@contextmanager
+def _write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """Run the block inside an immediate write transaction.
+
+    When the caller has not already opened a transaction, ``BEGIN IMMEDIATE``
+    takes SQLite's write lock up front so read-then-write decisions (frozen
+    watermark, event-backed dates, archive restore) cannot race a concurrent
+    writer. Callers still own ``conn.commit()`` on success, matching the
+    store's existing transaction contract; an exception rolls back only a
+    transaction we started ourselves.
+    """
+    own_txn = not conn.in_transaction
+    if own_txn:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        if own_txn and conn.in_transaction:
+            conn.rollback()
+        raise
+
+
+def _write_txn(fn):
+    """Decorator: wrap a ``(conn, ...)`` store write in ``_write_transaction``."""
+    @functools.wraps(fn)
+    def wrapper(conn: sqlite3.Connection, *args: Any, **kwargs: Any):
+        with _write_transaction(conn):
+            return fn(conn, *args, **kwargs)
+
+    return wrapper
 
 
 _CREATE_USAGE_POINT = """
@@ -66,6 +100,17 @@ _CREATE_USAGE_EVENT_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_usage_event_source_date "
     "ON usage_event (source_id, date)",
     "CREATE INDEX IF NOT EXISTS idx_usage_event_date ON usage_event (date)",
+    # Event list ORDER BY ts_ms, event_key (no temp sort; covering for the
+    # keyset columns), both across sources and scoped to one source.
+    "CREATE INDEX IF NOT EXISTS idx_usage_event_date_ts_key "
+    "ON usage_event (date, ts_ms, event_key)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_event_source_date_ts_key "
+    "ON usage_event (source_id, date, ts_ms, event_key)",
+    # Covering index for query_hourly's per-day SQL aggregation (and general
+    # per-day token sums) so the scan never touches the main table.
+    "CREATE INDEX IF NOT EXISTS idx_usage_event_date_hourly "
+    "ON usage_event (date, model_id, ts_ms, input_tokens, output_tokens, "
+    "cache_read_tokens, cache_write_tokens, reasoning_tokens)",
 )
 
 _CREATE_USAGE_POINT_ARCHIVE = """
@@ -175,6 +220,7 @@ def init_db(path: Path) -> None:
         conn.close()
 
 
+@_write_txn
 def upsert_points(
     conn: sqlite3.Connection,
     source_id: str,
@@ -342,8 +388,10 @@ def event_bucket_date(ts_ms: int, fallback_date: str | None = None) -> str:
 
     `ts_ms > 0` derives the day from the timestamp (always wins over any
     supplied date); `ts_ms == 0` has no timestamp so the caller-supplied date
-    is used.
+    is used. Negative timestamps are rejected, mirroring the API schema `ge=0`.
     """
+    if ts_ms < 0:
+        raise ValueError("ts_ms must be >= 0")
     if ts_ms > 0:
         return datetime.fromtimestamp(ts_ms / 1000, UTC8).date().isoformat()
     if not fallback_date:
@@ -353,6 +401,8 @@ def event_bucket_date(ts_ms: int, fallback_date: str | None = None) -> str:
 
 def _normalize_event(ev: Mapping[str, Any]) -> dict[str, Any]:
     ts_ms = int(ev["ts_ms"])
+    if ts_ms < 0:
+        raise ValueError("ts_ms must be >= 0")
     return {
         "event_key": ev["event_key"],
         "ts_ms": ts_ms,
@@ -420,6 +470,46 @@ def _dates_with_events(
     return out
 
 
+def _restore_archived_legacy_rows(
+    conn: sqlite3.Connection, source_id: str, day: str
+) -> int:
+    """Restore one (source, date) legacy snapshot from archive to usage_point.
+
+    Returns the number of restored model rows; removes that day's archive rows
+    only when a snapshot was found.
+    """
+    archived = conn.execute(
+        "SELECT model_id, input_tokens, output_tokens, cache_read_tokens, "
+        "cache_write_tokens, reasoning_tokens, updated_at "
+        "FROM usage_point_archive WHERE source_id = ? AND date = ?",
+        (source_id, day),
+    ).fetchall()
+    if not archived:
+        return 0
+    for model_id, i, o, cr, cw, rs, upd in archived:
+        conn.execute(
+            "INSERT INTO usage_point "
+            "(date, source_id, model_id, input_tokens, output_tokens, "
+            " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
+            " updated_at, origin) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'legacy') "
+            "ON CONFLICT(date, source_id, model_id) DO UPDATE SET "
+            "input_tokens=excluded.input_tokens, "
+            "output_tokens=excluded.output_tokens, "
+            "cache_read_tokens=excluded.cache_read_tokens, "
+            "cache_write_tokens=excluded.cache_write_tokens, "
+            "reasoning_tokens=excluded.reasoning_tokens, "
+            "updated_at=excluded.updated_at, "
+            "origin='legacy'",
+            (day, source_id, model_id, i, o, cr, cw, rs, upd),
+        )
+    conn.execute(
+        "DELETE FROM usage_point_archive WHERE source_id = ? AND date = ?",
+        (source_id, day),
+    )
+    return len(archived)
+
+
 def _recompute_usage_point_day(
     conn: sqlite3.Connection, source_id: str, day: str, now: str
 ) -> None:
@@ -428,7 +518,29 @@ def _recompute_usage_point_day(
     Legacy rows found on the day are snapshotted into `usage_point_archive`
     (INSERT OR IGNORE, so repeated event writes never overwrite the original
     legacy snapshot) before being replaced by the event aggregate.
+
+    When no events remain on the day (e.g. an event_key was corrected to
+    another date), event-derived rows are dropped and any archived legacy
+    snapshot is restored to `usage_point` with `origin='legacy'` and removed
+    from the archive — the same restoration semantics as `rollback_events`.
+    Days with neither events nor an archive are simply cleared of event rows
+    (no legacy rows are fabricated).
     """
+    agg = conn.execute(
+        "SELECT model_id, SUM(input_tokens), SUM(output_tokens), "
+        "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
+        "FROM usage_event WHERE source_id = ? AND date = ? GROUP BY model_id",
+        (source_id, day),
+    ).fetchall()
+
+    if not agg:
+        conn.execute(
+            "DELETE FROM usage_point WHERE date = ? AND source_id = ? AND origin = 'events'",
+            (day, source_id),
+        )
+        _restore_archived_legacy_rows(conn, source_id, day)
+        return
+
     legacy_rows = conn.execute(
         "SELECT model_id, input_tokens, output_tokens, cache_read_tokens, "
         "cache_write_tokens, reasoning_tokens, updated_at "
@@ -455,12 +567,6 @@ def _recompute_usage_point_day(
             (day, source_id),
         )
 
-    agg = conn.execute(
-        "SELECT model_id, SUM(input_tokens), SUM(output_tokens), "
-        "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
-        "FROM usage_event WHERE source_id = ? AND date = ? GROUP BY model_id",
-        (source_id, day),
-    ).fetchall()
     for model_id, in_tok, out_tok, cr_tok, cw_tok, rs_tok in agg:
         conn.execute(
             "INSERT INTO usage_point "
@@ -620,6 +726,7 @@ def preview_events(
     }
 
 
+@_write_txn
 def upsert_events(
     conn: sqlite3.Connection,
     source_id: str,
@@ -787,6 +894,7 @@ def upsert_events(
     }
 
 
+@_write_txn
 def rollback_events(
     conn: sqlite3.Connection,
     source_id: str,
@@ -825,6 +933,14 @@ def rollback_events(
                 (source_id,),
             )
         )
+        date_set.update(
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM usage_point_archive "
+                "WHERE source_id = ?",
+                (source_id,),
+            )
+        )
         target_dates = sorted(date_set)
     else:
         target_dates = sorted(set(dates))
@@ -844,35 +960,7 @@ def rollback_events(
             (source_id, day),
         )
         deleted_event_points += cur.rowcount
-        archived = conn.execute(
-            "SELECT model_id, input_tokens, output_tokens, cache_read_tokens, "
-            "cache_write_tokens, reasoning_tokens, updated_at "
-            "FROM usage_point_archive WHERE source_id = ? AND date = ?",
-            (source_id, day),
-        ).fetchall()
-        for model_id, i, o, cr, cw, rs, upd in archived:
-            conn.execute(
-                "INSERT INTO usage_point "
-                "(date, source_id, model_id, input_tokens, output_tokens, "
-                " cache_read_tokens, cache_write_tokens, reasoning_tokens, "
-                " updated_at, origin) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'legacy') "
-                "ON CONFLICT(date, source_id, model_id) DO UPDATE SET "
-                "input_tokens=excluded.input_tokens, "
-                "output_tokens=excluded.output_tokens, "
-                "cache_read_tokens=excluded.cache_read_tokens, "
-                "cache_write_tokens=excluded.cache_write_tokens, "
-                "reasoning_tokens=excluded.reasoning_tokens, "
-                "updated_at=excluded.updated_at, "
-                "origin='legacy'",
-                (day, source_id, model_id, i, o, cr, cw, rs, upd),
-            )
-            restored_points += 1
-        if archived:
-            conn.execute(
-                "DELETE FROM usage_point_archive WHERE source_id = ? AND date = ?",
-                (source_id, day),
-            )
+        restored_points += _restore_archived_legacy_rows(conn, source_id, day)
 
     return {
         "ok": True,
@@ -883,6 +971,20 @@ def rollback_events(
     }
 
 
+# UTC+8 hour (0..23) of an event row. ts_ms == 0 has no clock time and lands
+# in hour 0, matching query_hourly's bucket fallback. The store rejects
+# negative ts_ms on write (`_normalize_event`, mirroring the API schema's
+# `ge=0`), but this expression also maps NULL / non-positive values to hour 0
+# so legacy or hand-edited rows stay consistent with query_event_list's
+# rendering. Kept as a SQL expression so the hourly GROUP BY and the
+# event-list hour filter share one definition and the filter applies before
+# LIMIT/OFFSET (so the total count matches).
+_EVENT_HOUR_SQL = (
+    "CASE WHEN ts_ms IS NULL OR ts_ms <= 0 THEN 0 "
+    "ELSE ((ts_ms / 1000 + 28800) % 86400) / 3600 END"
+)
+
+
 def query_hourly(
     conn: sqlite3.Connection,
     day: str,
@@ -891,7 +993,11 @@ def query_hourly(
     source_id: str | None = None,
     exclude_source_ids: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """24 UTC+8 hour buckets for `day`, alias-resolved per (hour, label)."""
+    """24 UTC+8 hour buckets for `day`, alias-resolved per (hour, label).
+
+    Aggregation happens in SQL by (UTC+8 hour, model_id); aliases are merged
+    afterwards in Python because the alias map lives in config, not the DB.
+    """
     where = "date = ?"
     params: list[Any] = [day]
     if source_id:
@@ -901,18 +1007,19 @@ def query_hourly(
         placeholders = ", ".join("?" for _ in exclude_source_ids)
         where += f" AND source_id NOT IN ({placeholders})"
         params.extend(exclude_source_ids)
-    rows = conn.execute(
-        "SELECT ts_ms, model_id, input_tokens, output_tokens, cache_read_tokens, "
-        "cache_write_tokens, reasoning_tokens "
-        f"FROM usage_event WHERE {where}",
+    agg_rows = conn.execute(
+        f"SELECT {_EVENT_HOUR_SQL} AS hour, model_id, COUNT(*), "
+        "COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
+        "COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_write_tokens), 0), "
+        "COALESCE(SUM(reasoning_tokens), 0) "
+        f"FROM usage_event WHERE {where} GROUP BY hour, model_id",
         params,
     ).fetchall()
+
+    event_count = 0
     buckets: dict[tuple[int, str], dict[str, Any]] = {}
-    hours: list[dict[str, Any]] = [
-        {"hour": h, "total": 0, "models": {}} for h in range(24)
-    ]
-    for ts_ms, model_id, i, o, cr, cw, rs in rows:
-        hour = 0 if not ts_ms else datetime.fromtimestamp(ts_ms / 1000, UTC8).hour
+    for hour, model_id, count, i, o, cr, cw, rs in agg_rows:
+        event_count += int(count or 0)
         label = alias_lookup.get(model_id, model_id)
         slot = buckets.setdefault(
             (hour, label),
@@ -934,6 +1041,10 @@ def query_hourly(
         slot["cache_write_tokens"] += cw
         slot["reasoning_tokens"] += rs
         slot["total"] += i + o + cr + cw + rs
+
+    hours: list[dict[str, Any]] = [
+        {"hour": h, "total": 0, "models": {}} for h in range(24)
+    ]
     for (hour, label), slot in buckets.items():
         hours[hour]["total"] += slot["total"]
         hours[hour]["models"][label] = slot
@@ -959,19 +1070,10 @@ def query_hourly(
 
     return {
         "date": day,
-        "has_events": bool(rows),
-        "event_count": len(rows),
+        "has_events": event_count > 0,
+        "event_count": event_count,
         "hours": hours_out,
     }
-
-
-# UTC+8 hour (0..23) of an event row. ts_ms == 0 has no clock time and lands
-# in hour 0, matching query_hourly's bucket fallback. Kept as a SQL expression
-# so the hour filter applies before LIMIT/OFFSET (and the total count matches).
-_EVENT_HOUR_SQL = (
-    "CASE WHEN ts_ms = 0 THEN 0 "
-    "ELSE ((ts_ms / 1000 + 28800) % 86400) / 3600 END"
-)
 
 
 def query_event_list(
@@ -1519,6 +1621,199 @@ def list_usage_sources(
 
     enriched.sort(key=lambda pair: pair[0])
     return [item for _, item in enriched]
+
+
+def _event_coverage_days(
+    conn: sqlite3.Connection, source_id: str
+) -> list[dict[str, Any]]:
+    point_by_date: dict[str, dict[str, int]] = {}
+    for (
+        day,
+        legacy_rows,
+        event_rows,
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        reasoning_tokens,
+    ) in conn.execute(
+        "SELECT date, "
+        "SUM(CASE WHEN origin = 'legacy' THEN 1 ELSE 0 END), "
+        "SUM(CASE WHEN origin = 'events' THEN 1 ELSE 0 END), "
+        "SUM(input_tokens), SUM(output_tokens), "
+        "SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens) "
+        "FROM usage_point WHERE source_id = ? GROUP BY date",
+        (source_id,),
+    ).fetchall():
+        point_by_date[day] = {
+            "legacy_rows": int(legacy_rows or 0),
+            "event_rows": int(event_rows or 0),
+            "input_tokens": int(input_tokens or 0),
+            "output_tokens": int(output_tokens or 0),
+            "cache_read_tokens": int(cache_read_tokens or 0),
+            "cache_write_tokens": int(cache_write_tokens or 0),
+            "reasoning_tokens": int(reasoning_tokens or 0),
+        }
+    event_counts = {
+        day: int(count or 0)
+        for day, count in conn.execute(
+            "SELECT date, COUNT(*) FROM usage_event WHERE source_id = ? GROUP BY date",
+            (source_id,),
+        ).fetchall()
+    }
+    archive_counts = {
+        day: int(count or 0)
+        for day, count in conn.execute(
+            "SELECT date, COUNT(*) FROM usage_point_archive "
+            "WHERE source_id = ? GROUP BY date",
+            (source_id,),
+        ).fetchall()
+    }
+
+    all_dates = sorted(set(point_by_date) | set(event_counts) | set(archive_counts))
+    days_out: list[dict[str, Any]] = []
+    for day in all_dates:
+        p = point_by_date.get(day, {})
+        ev_count = event_counts.get(day, 0)
+        arch_count = archive_counts.get(day, 0)
+        has_legacy = p.get("legacy_rows", 0) > 0 or arch_count > 0
+        has_events = ev_count > 0 or p.get("event_rows", 0) > 0
+        if has_legacy and has_events:
+            origin = "mixed"
+        elif has_events:
+            origin = "events"
+        else:
+            origin = "legacy"
+        i = p.get("input_tokens", 0)
+        o = p.get("output_tokens", 0)
+        cr = p.get("cache_read_tokens", 0)
+        cw = p.get("cache_write_tokens", 0)
+        rs = p.get("reasoning_tokens", 0)
+        days_out.append(
+            {
+                "date": day,
+                "origin": origin,
+                "event_count": ev_count,
+                "archived_rows": arch_count,
+                "input_tokens": i,
+                "output_tokens": o,
+                "cache_read_tokens": cr,
+                "cache_write_tokens": cw,
+                "reasoning_tokens": rs,
+                "total_tokens": i + o + cr + cw + rs,
+            }
+        )
+    return days_out
+
+
+def get_event_coverage(
+    conn: sqlite3.Connection, source_id: str | None = None
+) -> dict[str, Any]:
+    """Summarize legacy-vs-event coverage per source, with optional daily detail.
+
+    `legacy_days` counts dates currently backed by legacy `usage_point` rows
+    (`origin='legacy'`); `events_days`, `total_events`, and the first/last
+    event dates come from `usage_event`; `archived_rows` / `archived_days`
+    report legacy snapshots retained in `usage_point_archive` after event
+    replacement. Passing `source_id` narrows `sources` to that machine and
+    populates `days[]` for it (`origin` is `legacy`, `events`, or `mixed` when
+    a day has both legacy history — live or archived — and events). Raises
+    KeyError for an unknown explicit `source_id`.
+    """
+    meta: dict[str, dict[str, Any]] = {}
+    for sid, label, frozen_before in conn.execute(
+        "SELECT source_id, label, frozen_before FROM source"
+    ).fetchall():
+        meta[sid] = {"label": label, "frozen_before": frozen_before}
+
+    point_sources = {
+        r[0] for r in conn.execute("SELECT DISTINCT source_id FROM usage_point")
+    }
+    legacy_days = {
+        sid: int(n or 0)
+        for sid, n in conn.execute(
+            "SELECT source_id, COUNT(DISTINCT date) FROM usage_point "
+            "WHERE origin = 'legacy' GROUP BY source_id"
+        ).fetchall()
+    }
+    event_stats: dict[str, dict[str, Any]] = {}
+    for sid, days, total, first_date, last_date in conn.execute(
+        "SELECT source_id, COUNT(DISTINCT date), COUNT(*), MIN(date), MAX(date) "
+        "FROM usage_event GROUP BY source_id"
+    ).fetchall():
+        event_stats[sid] = {
+            "days": int(days or 0),
+            "total": int(total or 0),
+            "first": first_date,
+            "last": last_date,
+        }
+    archive_stats: dict[str, dict[str, int]] = {}
+    for sid, rows, days in conn.execute(
+        "SELECT source_id, COUNT(*), COUNT(DISTINCT date) "
+        "FROM usage_point_archive GROUP BY source_id"
+    ).fetchall():
+        archive_stats[sid] = {"rows": int(rows or 0), "days": int(days or 0)}
+    batch_stats: dict[str, dict[str, Any]] = {}
+    for sid, count, last_at in conn.execute(
+        "SELECT source_id, COUNT(*), MAX(received_at) "
+        "FROM usage_event_batch GROUP BY source_id"
+    ).fetchall():
+        batch_stats[sid] = {"count": int(count or 0), "last_at": last_at}
+    last_batch_id: dict[str, str] = {}
+    for sid, bid in conn.execute(
+        "SELECT source_id, batch_id FROM usage_event_batch "
+        "ORDER BY source_id, received_at, rowid"
+    ).fetchall():
+        last_batch_id[sid] = bid
+
+    known = (
+        {
+            r[0]
+            for r in conn.execute(
+                "SELECT source_id FROM source WHERE last_seen IS NOT NULL"
+            ).fetchall()
+        }
+        | point_sources
+        | set(event_stats)
+        | set(archive_stats)
+        | set(batch_stats)
+    )
+    if source_id is not None and source_id not in known:
+        raise KeyError(source_id)
+
+    def summarize(sid: str) -> dict[str, Any]:
+        ev = event_stats.get(sid, {})
+        ar = archive_stats.get(sid, {})
+        bc = batch_stats.get(sid, {})
+        m = meta.get(sid, {})
+        return {
+            "source_id": sid,
+            "label": m.get("label"),
+            "legacy_days": legacy_days.get(sid, 0),
+            "events_days": ev.get("days", 0),
+            "total_events": ev.get("total", 0),
+            "first_event_date": ev.get("first"),
+            "last_event_date": ev.get("last"),
+            "archived_rows": ar.get("rows", 0),
+            "archived_days": ar.get("days", 0),
+            "frozen_before": m.get("frozen_before"),
+            "batch_count": bc.get("count", 0),
+            "last_batch_at": bc.get("last_at"),
+            "last_batch_id": last_batch_id.get(sid),
+        }
+
+    if source_id is None:
+        return {
+            "sources": [summarize(sid) for sid in sorted(known)],
+            "source_id": None,
+            "days": [],
+        }
+
+    return {
+        "sources": [summarize(source_id)],
+        "source_id": source_id,
+        "days": _event_coverage_days(conn, source_id),
+    }
 
 
 def get_source_auth_status(conn: sqlite3.Connection) -> list[dict]:

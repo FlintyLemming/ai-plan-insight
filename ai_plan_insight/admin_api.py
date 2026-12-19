@@ -25,6 +25,7 @@ from . import (
     provider_types,
     usage_store,
 )
+from .api_schemas import UsageEventCoverageResponse
 from .instance_config import V2InstanceConfig, _INSTANCE_ID_RE, _validate_instance
 from .provider_registry import build_fetch_provider, get_push_request_model
 
@@ -473,7 +474,23 @@ async def rollback_usage_events(req: UsageEventsRollbackRequest):
     return result
 
 
+@protected.get("/usage/events/coverage", response_model=UsageEventCoverageResponse)
+async def get_usage_events_coverage(source_id: str | None = None):
+    """Per-source legacy/event coverage, plus per-day detail for one source."""
+    selected = source_id if (source_id and source_id.strip()) else None
+    try:
+        with closing_conn() as conn:
+            payload = usage_store.get_event_coverage(conn, source_id=selected)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"上报来源 {selected} 不存在")
+    except Exception as e:
+        logger.error("admin event coverage failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    return UsageEventCoverageResponse(**payload)
+
+
 # ── agent distribution & enrollment ───────────────────────────
+
 
 def _get_agent_release_service() -> agent_releases.AgentReleaseService:
     from . import web  # lazy: web imports admin_api at import time

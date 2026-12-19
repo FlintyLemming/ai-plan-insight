@@ -1030,6 +1030,93 @@
     color: var(--error);
   }
 
+  /* ---- Event coverage & rollback ---- */
+  .coverage-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+  }
+  .coverage-toolbar .row { flex: 0 0 auto; }
+  .coverage-detail-row td {
+    background: var(--canvas-soft);
+    padding: 16px 16px 18px;
+    white-space: normal;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .coverage-detail-row:hover td { background: var(--canvas-soft); }
+  .coverage-detail-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .coverage-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+  .coverage-detail-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .coverage-detail-note {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .coverage-days-wrap {
+    border: 1px solid var(--hairline);
+    border-radius: var(--rounded-md);
+    background: var(--surface-card);
+  }
+  .coverage-detail-row .coverage-days-table td { white-space: nowrap; }
+  .coverage-days-table th { background: var(--canvas-soft); }
+  .coverage-days-table tbody tr:last-child td { border-bottom: none; }
+  .origin-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--rounded-pill);
+    border: 1px solid transparent;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+  }
+  .origin-badge.origin-legacy {
+    background: var(--surface-strong);
+    color: var(--body);
+  }
+  .origin-badge.origin-events {
+    background: var(--surface-card);
+    border-color: var(--success);
+    color: var(--success);
+  }
+  .origin-badge.origin-mixed {
+    background: var(--warning-soft);
+    border-color: var(--warning-line);
+    color: var(--warning);
+  }
+  .coverage-origin-note {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  button.link.coverage-danger {
+    color: var(--error);
+    text-decoration-color: var(--error-line);
+  }
+  button.link.coverage-danger:hover:not(:disabled) { text-decoration-color: var(--error); }
+  button.link:disabled {
+    color: var(--muted-soft);
+    text-decoration-color: var(--hairline);
+  }
+
   /* ---- Modal ---- */
   .backdrop {
     position: fixed; inset: 0; background: var(--backdrop);
@@ -1193,6 +1280,7 @@
     th:first-child, td:first-child { padding-left: 24px; }
     th:last-child, td:last-child { padding-right: 24px; }
     tr.source-detail-row td { padding: 16px 24px 18px; }
+    tr.coverage-detail-row td { padding: 16px 24px 18px; }
     .source-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .panel-split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
     .login-card { margin-top: 96px; padding: 40px 32px 32px; }
@@ -1356,7 +1444,7 @@
             </div>
             <div class="panel-intro">
               <p class="section-desc">
-                通过 <code>POST /api/usage/report</code> 上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警。点击设备行可展开或收起详情，查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型。不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。
+                通过 <code>POST /api/usage/report</code>（日级汇总）或 <code>POST /api/usage/events</code>（逐条原始事件）上报模型 Token 用量的设备列表（不含订阅卡片推送源）。超过 24 小时未上报会触发离线告警。点击设备行可展开或收起详情，查看分时段 Token、运行版本与平台、最近 IP、历史冻结边界与常用模型。不再使用的设备可点「隐藏」移出默认列表与离线告警（不影响历史用量数据，若再次上报会自动恢复显示）。面板底部的「事件覆盖率与历史回填」可查看各来源旧日汇总与逐条事件的覆盖情况，并按单日或全部日期回滚事件。
               </p>
             </div>
             <div class="price-toolbar" id="usage-sources-toolbar" style="display:none;">
@@ -1384,7 +1472,7 @@
             </div>
             <p class="muted panel-empty" id="usage-sources-filter-empty" style="display:none;"></p>
             <p class="muted panel-empty" id="usage-sources-empty" style="display:none;">
-              还没有收到任何机器的用量上报。点右上角「安装新设备」生成一键安装命令，或配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code>。
+              还没有收到任何机器的用量上报。点右上角「安装新设备」生成一键安装命令，或配置 <code>ai-usage-agent</code> 指向 <code>POST /api/usage/report</code> 或 <code>POST /api/usage/events</code>。
             </p>
             <div class="usage-sources-notice" id="usage-sources-notice" style="display:none;"></div>
             <p class="error panel-empty" id="usage-sources-error" style="display:none;"></p>
@@ -1478,6 +1566,55 @@ $current = (Get-Content -LiteralPath (Join-Path $agentDir 'current.txt') -TotalC
                     <button id="agent-refresh-manifest-btn" type="button">立即刷新上游版本</button>
                     <button class="primary" id="agent-settings-save-btn" type="button">保存设置</button>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpanel" id="event-coverage-subpanel">
+              <div class="subpanel-head">
+                <button type="button" class="subpanel-toggle" id="coverage-toggle-btn" aria-expanded="false" aria-controls="coverage-content">
+                  <span class="panel-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
+                  <span class="panel-heading">
+                    <span class="panel-title-row">
+                      <span class="subpanel-title">事件覆盖率与历史回填</span>
+                    </span>
+                    <span class="panel-summary" id="summary-event-coverage">加载中…</span>
+                  </span>
+                </button>
+              </div>
+              <div class="subpanel-collapse" id="coverage-content" hidden>
+                <div class="panel-body">
+                  <p class="section-desc" style="margin-bottom:12px;">
+                    查看各上报机器旧版日汇总（<code>legacy</code>）与 tokscale 逐条事件（<code>events</code>）的历史覆盖情况；点击机器名或「逐日明细」可按 UTC+8 日期展开 <code>origin</code>、事件数、归档 legacy 快照与当日 Token。
+                    回滚会删除对应日期（或全部日期）的逐条事件与事件聚合，并把归档的 legacy 日汇总恢复为旧版日汇总；<strong>不会重置 <code>frozen_before</code></strong>，操作不可撤销。
+                  </p>
+                  <div class="inline-alert err" id="coverage-error" hidden></div>
+                  <div class="inline-alert" id="coverage-notice" hidden></div>
+                  <div class="coverage-toolbar">
+                    <span class="muted" style="font-size:13px;">逐日明细按 UTC+8 日期汇总；悬停「当日 Token 合计」可查看输入 / 输出 / 缓存 / 推理分项。</span>
+                    <div class="row">
+                      <button type="button" id="coverage-refresh-btn">刷新覆盖率</button>
+                    </div>
+                  </div>
+                  <div class="table-scroll">
+                    <table id="coverage-sources-table">
+                      <thead>
+                        <tr>
+                          <th>机器</th>
+                          <th>覆盖概览</th>
+                          <th>事件</th>
+                          <th>归档 legacy 快照</th>
+                          <th>冻结边界</th>
+                          <th>最近批次</th>
+                          <th>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody id="coverage-sources-body"></tbody>
+                    </table>
+                  </div>
+                  <p class="muted panel-empty" id="coverage-sources-empty" style="display:none;">
+                    还没有任何覆盖率数据。设备通过 <code>POST /api/usage/report</code> 或 <code>POST /api/usage/events</code> 上报用量后，这里会显示各机器的旧日汇总与逐条事件覆盖情况。
+                  </p>
                 </div>
               </div>
             </div>
@@ -1583,7 +1720,7 @@ $current = (Get-Content -LiteralPath (Join-Path $agentDir 'current.txt') -TotalC
             </div>
             <div class="panel-intro">
               <p class="section-desc">
-                <code>POST /api/push/v2/{instance_id}</code> 与 <code>POST /api/usage/report</code>
+                <code>POST /api/push/v2/{instance_id}</code> 与 <code>POST /api/usage/report</code> / <code>POST /api/usage/events</code>
                 共用这一个 token。
               </p>
             </div>
@@ -1946,7 +2083,7 @@ async function boot() {
 
 async function loadAllSections() {
   await loadInstances();
-  await Promise.all([loadAgentSettings(), loadUsageSources()]);
+  await Promise.all([loadAgentSettings(), loadUsageSources(), loadEventCoverage()]);
   await loadAliases();
   await loadPrices();
   await loadPushAuth();
@@ -2867,6 +3004,454 @@ async function restoreUsageSourceStale(sourceId, btn) {
       errEl.style.display = 'block';
     }
   }
+}
+
+// ── event coverage & rollback ──────────────────────────────
+
+let COVERAGE_SOURCES = [];
+let COVERAGE_LOADED = false;
+let COVERAGE_OPEN = false;
+let COVERAGE_SELECTED = null;
+let COVERAGE_DETAIL = null;   // { source_id, loading, days, error }
+let COVERAGE_ERROR = '';
+let COVERAGE_NOTICE = '';
+
+function coverageErrorMessage(e, prefix) {
+  const hint = e && e.status === 401 ? '（登录状态可能已失效，请刷新页面重新登录）' : '';
+  return `${prefix}${e && e.message ? e.message : '未知错误'}${hint}`;
+}
+
+function renderCoverageFeedback() {
+  const errEl = document.getElementById('coverage-error');
+  const noteEl = document.getElementById('coverage-notice');
+  if (errEl) {
+    errEl.innerHTML = COVERAGE_ERROR ? esc(COVERAGE_ERROR) : '';
+    errEl.hidden = !COVERAGE_ERROR;
+  }
+  if (noteEl) {
+    noteEl.innerHTML = COVERAGE_NOTICE || '';
+    noteEl.hidden = !COVERAGE_NOTICE;
+  }
+}
+
+function setCoverageNotice(html, options) {
+  const opts = options || {};
+  COVERAGE_NOTICE = html || '';
+  if (COVERAGE_NOTICE && !opts.keepError) COVERAGE_ERROR = '';
+  renderCoverageFeedback();
+}
+
+function setCoverageError(text) {
+  COVERAGE_ERROR = text || '';
+  if (COVERAGE_ERROR) COVERAGE_NOTICE = '';
+  renderCoverageFeedback();
+}
+
+function updateCoverageSummary(loadError) {
+  const summary = document.getElementById('summary-event-coverage');
+  if (!summary) return;
+  const perSourceHint = '各来源天数直接相加；同一自然日有多台机器上报时会按来源分别计数';
+  if (loadError) {
+    summary.removeAttribute('title');
+    summary.innerHTML = '<span class="summary-pill error">加载失败</span>';
+    return;
+  }
+  if (!COVERAGE_LOADED) {
+    summary.removeAttribute('title');
+    summary.textContent = '加载中…';
+    return;
+  }
+  if (!COVERAGE_SOURCES.length) {
+    summary.removeAttribute('title');
+    summary.textContent = '暂无覆盖率数据';
+    return;
+  }
+  const total = COVERAGE_SOURCES.length;
+  const eventDays = COVERAGE_SOURCES.reduce((n, s) => n + Number(s.events_days || 0), 0);
+  const totalEvents = COVERAGE_SOURCES.reduce((n, s) => n + Number(s.total_events || 0), 0);
+  const legacyDays = COVERAGE_SOURCES.reduce((n, s) => n + Number(s.legacy_days || 0), 0);
+  const archivedDays = COVERAGE_SOURCES.reduce((n, s) => n + Number(s.archived_days || 0), 0);
+  const parts = [
+    `${total} 台机器`,
+    `按来源累计 ${eventDays} 天含事件（${totalEvents.toLocaleString('en-US')} 条）`,
+    `按来源累计 ${legacyDays} 天旧日汇总`,
+  ];
+  let html = esc(parts.join(' · '));
+  if (archivedDays > 0) {
+    html += ` <span class="summary-pill warn">按来源累计 ${archivedDays} 天已归档 legacy 快照</span>`;
+  }
+  if (totalEvents === 0) {
+    html += ' <span class="summary-pill">尚未收到逐条事件</span>';
+  }
+  summary.setAttribute('title', perSourceHint);
+  summary.innerHTML = html;
+}
+
+function setCoverageOpen(open) {
+  COVERAGE_OPEN = !!open;
+  const sub = document.getElementById('event-coverage-subpanel');
+  const toggle = document.getElementById('coverage-toggle-btn');
+  const content = document.getElementById('coverage-content');
+  if (sub) sub.classList.toggle('is-open', COVERAGE_OPEN);
+  if (toggle) toggle.setAttribute('aria-expanded', COVERAGE_OPEN ? 'true' : 'false');
+  if (content) content.hidden = !COVERAGE_OPEN;
+  if (COVERAGE_OPEN && !COVERAGE_LOADED) loadEventCoverage();
+}
+
+async function loadEventCoverage(options) {
+  const opts = options || {};
+  const refreshBtn = document.getElementById('coverage-refresh-btn');
+  if (refreshBtn) refreshBtn.disabled = true;
+  if (!opts.keepNotice) COVERAGE_NOTICE = '';
+  COVERAGE_ERROR = '';
+  renderCoverageFeedback();
+  try {
+    const data = await api('/api/admin/usage/events/coverage');
+    COVERAGE_SOURCES = Array.isArray(data && data.sources) ? data.sources : [];
+    COVERAGE_LOADED = true;
+    if (COVERAGE_SELECTED && !COVERAGE_SOURCES.some(s => s.source_id === COVERAGE_SELECTED)) {
+      COVERAGE_SELECTED = null;
+      COVERAGE_DETAIL = null;
+    }
+    renderCoverage();
+    updateCoverageSummary(null);
+    if (COVERAGE_SELECTED) await loadCoverageDetail(COVERAGE_SELECTED);
+    return true;
+  } catch (e) {
+    COVERAGE_SOURCES = [];
+    COVERAGE_LOADED = false;
+    COVERAGE_SELECTED = null;
+    COVERAGE_DETAIL = null;
+    setCoverageError(coverageErrorMessage(e, '加载事件覆盖率失败：'));
+    renderCoverage();
+    updateCoverageSummary(e && e.message ? e.message : '加载失败');
+    return false;
+  } finally {
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
+async function toggleCoverageDetail(sourceId) {
+  if (!sourceId) return;
+  if (COVERAGE_SELECTED === sourceId) {
+    COVERAGE_SELECTED = null;
+    COVERAGE_DETAIL = null;
+    renderCoverage();
+    return;
+  }
+  COVERAGE_SELECTED = sourceId;
+  await loadCoverageDetail(sourceId);
+}
+
+async function loadCoverageDetail(sourceId) {
+  if (!sourceId || COVERAGE_SELECTED !== sourceId) return;
+  COVERAGE_DETAIL = { source_id: sourceId, loading: true, days: [], error: '' };
+  renderCoverage();
+  try {
+    const data = await api('/api/admin/usage/events/coverage?source_id=' + encodeURIComponent(sourceId));
+    if (COVERAGE_SELECTED !== sourceId) return;
+    const days = Array.isArray(data && data.days) ? data.days : [];
+    COVERAGE_DETAIL = { source_id: sourceId, loading: false, days: days, error: '' };
+    const updated = Array.isArray(data && data.sources) ? data.sources[0] : null;
+    if (updated) {
+      const idx = COVERAGE_SOURCES.findIndex(s => s.source_id === sourceId);
+      if (idx >= 0) COVERAGE_SOURCES[idx] = updated;
+    }
+    renderCoverage();
+    updateCoverageSummary(null);
+  } catch (e) {
+    if (COVERAGE_SELECTED !== sourceId) return;
+    COVERAGE_DETAIL = {
+      source_id: sourceId,
+      loading: false,
+      days: [],
+      error: coverageErrorMessage(e, ''),
+    };
+    renderCoverage();
+  }
+}
+
+function coverageOriginBadge(origin) {
+  const map = {
+    legacy: {
+      cls: 'origin-legacy', text: 'legacy', note: '旧日汇总',
+      title: '仅旧版按日汇总数据，没有逐条事件，无法查看小时明细',
+    },
+    events: {
+      cls: 'origin-events', text: 'events', note: '逐条事件',
+      title: '由逐条事件聚合，无 legacy 历史',
+    },
+    mixed: {
+      cls: 'origin-mixed', text: 'mixed', note: '事件 + legacy 历史',
+      title: '由逐条事件聚合，并保留了 legacy 历史（归档快照或实时行）',
+    },
+  };
+  const m = map[origin] || { cls: 'origin-legacy', text: String(origin || '未知'), note: '', title: '' };
+  return `<span class="origin-badge ${m.cls}" title="${esc(m.title)}">${esc(m.text)}</span>`
+    + (m.note ? ` <span class="coverage-origin-note">${esc(m.note)}</span>` : '');
+}
+
+function renderCoverageDayRow(s, d) {
+  const eventCount = Number(d.event_count || 0);
+  const archivedRows = Number(d.archived_rows || 0);
+  const i = Number(d.input_tokens || 0);
+  const o = Number(d.output_tokens || 0);
+  const cr = Number(d.cache_read_tokens || 0);
+  const cw = Number(d.cache_write_tokens || 0);
+  const rs = Number(d.reasoning_tokens || 0);
+  const breakdown = `输入 ${i.toLocaleString('en-US')} · 输出 ${o.toLocaleString('en-US')} · 缓存读取 ${cr.toLocaleString('en-US')} · 缓存写入 ${cw.toLocaleString('en-US')} · 推理 ${rs.toLocaleString('en-US')}`;
+  const extra = [];
+  if (cr || cw) extra.push(`缓存读/写 ${cr.toLocaleString('en-US')}/${cw.toLocaleString('en-US')}`);
+  if (rs) extra.push(`推理 ${rs.toLocaleString('en-US')}`);
+  const subLine = `输入 ${i.toLocaleString('en-US')} · 输出 ${o.toLocaleString('en-US')}${extra.length ? ' · ' + extra.join(' · ') : ''}`;
+  const canRollback = eventCount > 0 || archivedRows > 0;
+  return `<tr data-coverage-day="${esc(d.date)}">
+    <td class="mono">${esc(d.date)}</td>
+    <td>${coverageOriginBadge(d.origin)}</td>
+    <td class="mono">${eventCount.toLocaleString('en-US')}</td>
+    <td class="mono">${archivedRows.toLocaleString('en-US')}</td>
+    <td title="${esc(breakdown)}">
+      <div class="mono">${esc(formatCompactTokens(d.total_tokens))}</div>
+      <div class="inst-id">${esc(subLine)}</div>
+    </td>
+    <td class="actions"><div class="row">
+      <button type="button" class="link coverage-danger" data-coverage-rollback-day="${esc(d.date)}" data-source-id="${esc(s.source_id)}" ${canRollback ? '' : 'disabled title="该日没有可回滚的事件或归档快照"'}>回滚该日</button>
+    </div></td>
+  </tr>`;
+}
+
+function renderCoverageDetailRow(s) {
+  const detail = COVERAGE_DETAIL && COVERAGE_DETAIL.source_id === s.source_id ? COVERAGE_DETAIL : null;
+  let inner;
+  if (!detail || detail.loading) {
+    inner = '<div class="coverage-detail-box"><span class="muted">加载逐日明细中…</span></div>';
+  } else if (detail.error) {
+    inner = `<div class="coverage-detail-box">
+      <div class="inline-alert err" style="margin-bottom:0;">
+        <span>加载逐日明细失败：${esc(detail.error)}</span>
+        <button type="button" class="link" data-coverage-retry="${esc(s.source_id)}">重试</button>
+      </div>
+    </div>`;
+  } else if (!detail.days.length) {
+    inner = `<div class="coverage-detail-box">
+      <div class="coverage-detail-head">
+        <span class="coverage-detail-title">${esc(s.label || s.source_id)} · 逐日覆盖</span>
+        <span class="coverage-detail-note">按 UTC+8 日期汇总</span>
+      </div>
+      <span class="muted">该来源暂无逐日覆盖记录（既没有旧版日汇总，也没有逐条事件）。</span>
+    </div>`;
+  } else {
+    const rows = detail.days.map(d => renderCoverageDayRow(s, d)).join('');
+    inner = `<div class="coverage-detail-box">
+      <div class="coverage-detail-head">
+        <span class="coverage-detail-title">${esc(s.label || s.source_id)} · 逐日覆盖（共 ${detail.days.length} 天）</span>
+        <span class="coverage-detail-note">按 UTC+8 日期汇总 · 悬停「当日 Token 合计」可查看五类分项</span>
+      </div>
+      <div class="table-scroll coverage-days-wrap">
+        <table class="coverage-days-table">
+          <thead><tr><th>日期</th><th>来源类型</th><th>事件数</th><th>归档 legacy 行</th><th>当日 Token 合计</th><th>操作</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+  return `<tr class="coverage-detail-row" data-coverage-detail="${esc(s.source_id)}"><td colspan="7">${inner}</td></tr>`;
+}
+
+function renderCoverage() {
+  const table = document.getElementById('coverage-sources-table');
+  const body = document.getElementById('coverage-sources-body');
+  const empty = document.getElementById('coverage-sources-empty');
+  if (!body) return;
+  if (!COVERAGE_LOADED) {
+    body.innerHTML = '';
+    if (table) table.style.display = 'none';
+    if (empty) empty.style.display = COVERAGE_ERROR ? 'none' : 'block';
+    return;
+  }
+  if (!COVERAGE_SOURCES.length) {
+    body.innerHTML = '';
+    if (table) table.style.display = 'none';
+    if (empty) empty.style.display = 'block';
+    return;
+  }
+  if (empty) empty.style.display = 'none';
+  if (table) table.style.display = 'table';
+
+  body.innerHTML = COVERAGE_SOURCES.map(s => {
+    const expanded = COVERAGE_SELECTED === s.source_id;
+    const displayName = s.label || s.source_id;
+    const legacyDays = Number(s.legacy_days || 0);
+    const eventsDays = Number(s.events_days || 0);
+    const totalEvents = Number(s.total_events || 0);
+    const archivedRows = Number(s.archived_rows || 0);
+    const archivedDays = Number(s.archived_days || 0);
+    const batchCount = Number(s.batch_count || 0);
+    const canRollbackAll = totalEvents > 0 || archivedRows > 0;
+
+    const overviewNote = eventsDays > 0
+      ? `已回填逐条事件${legacyDays > 0 ? ' · 仍有 legacy 日' : ''}`
+      : (legacyDays > 0
+        ? '仅旧版日汇总'
+        : (archivedDays > 0 ? '仅剩归档 legacy 快照' : '暂无历史日汇总或事件记录'));
+    const overviewHtml = `<div class="mono">${esc(`legacy ${legacyDays} 天 · events ${eventsDays} 天`)}</div>`
+      + `<div class="inst-id">${esc(overviewNote)}</div>`;
+
+    let eventsHtml;
+    if (totalEvents > 0) {
+      const range = s.first_event_date
+        ? (s.first_event_date === s.last_event_date ? s.first_event_date : `${s.first_event_date} ~ ${s.last_event_date}`)
+        : '—';
+      eventsHtml = `<div class="mono">${totalEvents.toLocaleString('en-US')} 条</div>
+        <div class="inst-id">${esc(range)}</div>`;
+    } else {
+      eventsHtml = '<span class="muted">暂无事件</span>';
+    }
+
+    const archivedHtml = archivedRows > 0
+      ? `<div class="mono">${archivedRows.toLocaleString('en-US')} 行</div>
+         <div class="inst-id">${archivedDays} 天快照</div>`
+      : '<span class="muted">无归档快照</span>';
+
+    const frozenHtml = s.frozen_before
+      ? `<span class="mono">${esc(s.frozen_before)}</span>`
+      : '<span class="muted">未设置</span>';
+
+    const batchHtml = batchCount > 0
+      ? `<div class="mono">${esc(s.last_batch_id || '—')}</div>
+         <div class="inst-id">共 ${batchCount.toLocaleString('en-US')} 批${s.last_batch_at ? ` · ${esc(formatDateTime(s.last_batch_at))}` : ''}</div>`
+      : '<span class="muted">暂无批次</span>';
+
+    const mainRow = `<tr data-coverage-source="${esc(s.source_id)}">
+      <td>
+        <button type="button" class="inst-label source-name-toggle" data-coverage-toggle="${esc(s.source_id)}" aria-expanded="${expanded}">${esc(displayName)}</button>
+        <div class="inst-id">${esc(s.source_id)}</div>
+      </td>
+      <td>${overviewHtml}</td>
+      <td>${eventsHtml}</td>
+      <td>${archivedHtml}</td>
+      <td>${frozenHtml}</td>
+      <td>${batchHtml}</td>
+      <td class="actions"><div class="row">
+        <button type="button" class="link" data-coverage-toggle="${esc(s.source_id)}" aria-expanded="${expanded}">${expanded ? '收起明细' : '逐日明细'}</button>
+        <button type="button" class="link coverage-danger" data-coverage-rollback-all="${esc(s.source_id)}" ${canRollbackAll ? '' : 'disabled title="该来源没有可回滚的事件或归档快照"'}>回滚全部日期</button>
+      </div></td>
+    </tr>`;
+    return expanded ? mainRow + renderCoverageDetailRow(s) : mainRow;
+  }).join('');
+}
+
+function coverageDisplayName(sourceId) {
+  const src = COVERAGE_SOURCES.find(s => s.source_id === sourceId);
+  return (src && src.label) || sourceId;
+}
+
+async function rollbackCoverageSource(sourceId, btn) {
+  const src = COVERAGE_SOURCES.find(s => s.source_id === sourceId);
+  const name = (src && src.label) || sourceId;
+  const totalEvents = Number(src ? src.total_events || 0 : 0);
+  const eventsDays = Number(src ? src.events_days || 0 : 0);
+  const archivedRows = Number(src ? src.archived_rows || 0 : 0);
+  const archivedDays = Number(src ? src.archived_days || 0 : 0);
+  if (!src || (totalEvents === 0 && archivedRows === 0)) {
+    setCoverageError(`${name} 当前没有可回滚的逐条事件或归档 legacy 快照。`);
+    return;
+  }
+  let question;
+  if (totalEvents > 0) {
+    question = `回滚 ${name} 的全部日期事件？\n\n`
+      + `将删除该来源全部日期的逐条事件（共 ${totalEvents.toLocaleString('en-US')} 条 / ${eventsDays} 天）及其事件聚合，`
+      + (archivedRows > 0
+        ? `并把已归档的 legacy 日汇总（${archivedRows.toLocaleString('en-US')} 行 / ${archivedDays} 天）恢复为旧版日汇总。\n\n`
+        : '并把已归档的 legacy 日汇总恢复为旧版日汇总。\n\n')
+      + '此操作不可撤销，且不会重置冻结边界 frozen_before。';
+  } else {
+    question = `回滚 ${name} 的全部日期归档快照？\n\n`
+      + `该来源当前没有逐条事件，将把已归档的 legacy 日汇总（${archivedRows.toLocaleString('en-US')} 行 / ${archivedDays} 天）恢复为旧版日汇总。\n\n`
+      + '此操作不可撤销，且不会重置冻结边界 frozen_before。';
+  }
+  if (!confirm(question)) return;
+  await applyCoverageRollback(sourceId, null, btn);
+}
+
+async function rollbackCoverageDay(sourceId, day, btn) {
+  const name = coverageDisplayName(sourceId);
+  const dayInfo = COVERAGE_DETAIL && COVERAGE_DETAIL.source_id === sourceId && Array.isArray(COVERAGE_DETAIL.days)
+    ? COVERAGE_DETAIL.days.find(d => d.date === day)
+    : null;
+  const eventCount = Number(dayInfo ? dayInfo.event_count || 0 : 0);
+  const archivedRows = Number(dayInfo ? dayInfo.archived_rows || 0 : 0);
+  if (dayInfo && eventCount === 0 && archivedRows === 0) {
+    setCoverageError(`${day} 当天没有可回滚的逐条事件或归档 legacy 快照。`);
+    return;
+  }
+  let question;
+  if (eventCount > 0) {
+    question = `回滚 ${name} 在 ${day} 的事件？\n\n`
+      + `将删除 ${day} 当天的逐条事件（${eventCount.toLocaleString('en-US')} 条）与事件聚合，`
+      + (archivedRows > 0
+        ? `并把归档的 legacy 日汇总（${archivedRows.toLocaleString('en-US')} 行）恢复为旧版日汇总。\n\n`
+        : '并把已归档的 legacy 日汇总恢复为旧版日汇总。\n\n')
+      + '此操作不可撤销，且不会重置冻结边界 frozen_before。';
+  } else if (archivedRows > 0) {
+    question = `回滚 ${name} 在 ${day} 的归档 legacy 快照？\n\n`
+      + `${day} 当天没有逐条事件，将把归档的 legacy 日汇总（${archivedRows.toLocaleString('en-US')} 行）恢复为旧版日汇总。\n\n`
+      + '此操作不可撤销，且不会重置冻结边界 frozen_before。';
+  } else {
+    question = `回滚 ${name} 在 ${day} 的日期？\n\n`
+      + `将删除 ${day} 当天可能存在的逐条事件与事件聚合，并把已归档的 legacy 日汇总恢复为旧版日汇总。\n\n`
+      + '此操作不可撤销，且不会重置冻结边界 frozen_before。';
+  }
+  if (!confirm(question)) return;
+  await applyCoverageRollback(sourceId, [day], btn);
+}
+
+async function applyCoverageRollback(sourceId, dates, btn) {
+  const name = coverageDisplayName(sourceId);
+  if (btn) btn.disabled = true;
+  COVERAGE_ERROR = '';
+  COVERAGE_NOTICE = '';
+  renderCoverageFeedback();
+  let result;
+  try {
+    result = await api('/api/admin/usage/events/rollback', {
+      method: 'POST',
+      body: { source_id: sourceId, dates: dates },
+    });
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    setCoverageError(coverageErrorMessage(e, '回滚失败：'));
+    return;
+  }
+  const affected = Array.isArray(result && result.affected_dates) ? result.affected_dates : [];
+  const deletedEvents = Number(result && result.deleted_events || 0);
+  const restoredPoints = Number(result && result.restored_points || 0);
+  const deletedEventPoints = Number(result && result.deleted_event_points || 0);
+  const scopeLabel = dates === null
+    ? '全部日期'
+    : (dates.length === 1 ? dates[0] : `${dates.length} 个日期`);
+  const affectedLabel = affected.length ? affected.join('、') : '无';
+  const summaryParts = [];
+  if (deletedEvents > 0 || deletedEventPoints > 0) {
+    summaryParts.push(`删除 ${deletedEvents.toLocaleString('en-US')} 条事件、移除 ${deletedEventPoints.toLocaleString('en-US')} 条事件聚合`);
+  }
+  if (restoredPoints > 0) {
+    summaryParts.push(`恢复 ${restoredPoints.toLocaleString('en-US')} 条归档 legacy 日汇总`);
+  }
+  const actionLabel = summaryParts.length ? summaryParts.join('，') : '没有删除事件，也没有恢复归档 legacy 日汇总';
+  const rollbackSummary = `<span>已回滚 <strong>${esc(name)}</strong>（${esc(scopeLabel)}）：`
+    + `${esc(actionLabel)}；受影响日期：${esc(affectedLabel)}。`
+    + 'frozen_before 未改动。</span>';
+  const coverageRefreshed = await loadEventCoverage({ keepNotice: true });
+  await loadUsageSources();
+  if (!coverageRefreshed) {
+    setCoverageNotice(
+      rollbackSummary + ' <span class="summary-pill warn">覆盖率列表刷新失败，当前列表可能已过期，请点击「刷新覆盖率」重试</span>',
+      { keepError: true }
+    );
+    return;
+  }
+  setCoverageNotice(rollbackSummary);
 }
 
 // ── agent release settings & device enrollment ─────────────
@@ -3905,6 +4490,7 @@ document.getElementById('usage-sources-refresh-btn').addEventListener('click', (
   clearUsageSourcesNotice();
   loadUsageSources();
   loadAgentSettings();
+  loadEventCoverage();
 });
 const usageSourcesBody = document.getElementById('usage-sources-body');
 usageSourcesBody.addEventListener('click', event => {
@@ -3940,6 +4526,41 @@ document.querySelectorAll('[data-source-filter]').forEach(btn => {
     clearUsageSourcesNotice();
     renderUsageSources();
   });
+});
+document.getElementById('coverage-toggle-btn').addEventListener('click', () => {
+  setCoverageOpen(!COVERAGE_OPEN);
+});
+document.getElementById('coverage-refresh-btn').addEventListener('click', () => {
+  loadEventCoverage();
+});
+const coverageSourcesBody = document.getElementById('coverage-sources-body');
+coverageSourcesBody.addEventListener('click', event => {
+  const target = event.target;
+  if (!target || typeof target.closest !== 'function') return;
+  const toggleBtn = target.closest('[data-coverage-toggle]');
+  if (toggleBtn) {
+    toggleCoverageDetail(toggleBtn.getAttribute('data-coverage-toggle'));
+    return;
+  }
+  const rollbackAllBtn = target.closest('[data-coverage-rollback-all]');
+  if (rollbackAllBtn) {
+    rollbackCoverageSource(rollbackAllBtn.getAttribute('data-coverage-rollback-all'), rollbackAllBtn);
+    return;
+  }
+  const rollbackDayBtn = target.closest('[data-coverage-rollback-day]');
+  if (rollbackDayBtn) {
+    const sourceId = rollbackDayBtn.getAttribute('data-source-id') || COVERAGE_SELECTED;
+    if (sourceId) {
+      rollbackCoverageDay(sourceId, rollbackDayBtn.getAttribute('data-coverage-rollback-day'), rollbackDayBtn);
+    }
+    return;
+  }
+  const retryBtn = target.closest('[data-coverage-retry]');
+  if (retryBtn) {
+    const sourceId = retryBtn.getAttribute('data-coverage-retry');
+    COVERAGE_SELECTED = sourceId;
+    loadCoverageDetail(sourceId);
+  }
 });
 document.getElementById('agent-install-btn').addEventListener('click', openInstallDeviceModal);
 document.getElementById('install-device-close-x').addEventListener('click', closeInstallDeviceModal);

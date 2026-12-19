@@ -1,5 +1,10 @@
-"""Node-driven tests for the usage-tab custom range, hourly drill-down and
-per-message event list in ai_plan_insight/index.html.
+"""Node-driven tests for the usage-tab custom range and hourly drill-down
+in ai_plan_insight/index.html.
+
+The per-message event list has been removed from the drill-down panel; these
+tests cover the hourly chart, tooltip, summary/diff note, source exclusion and
+auto-refresh behavior, and guard against any event-list UI or
+`/api/usage/events` request returning to the dashboard.
 
 Same harness pattern as tests/test_index_usage_view.py (inline <script> run
 under node with a minimal DOM stub), extended with a scriptable fetch mock,
@@ -174,9 +179,9 @@ def make_daily_fixture():
     }
 
 
-def make_hourly_fixture(has_events=True):
+def make_hourly_fixture(has_events=True, date="2026-12-19"):
     if not has_events:
-        return {"date": "2026-12-18", "has_events": False, "event_count": 0, "hours": [
+        return {"date": date, "has_events": False, "event_count": 0, "hours": [
             {"hour": h, "total": 0, "models": []} for h in range(24)
         ]}
     hours = [{"hour": h, "total": 0, "models": []} for h in range(24)]
@@ -204,40 +209,7 @@ def make_hourly_fixture(has_events=True):
             "total": 1_500_000,
         }],
     }
-    return {"date": "2026-12-19", "has_events": True, "event_count": 3, "hours": hours}
-
-
-def make_events_fixture(total=3, offset=0, limit=50):
-    events = [
-        {
-            "event_key": "e0", "ts_ms": 0, "time": "2026-12-19T00:00:00+08:00",
-            "client": "claude", "model_id": "gpt-6.2-sol", "label": "GPT-6.2 <Sol>",
-            "source_id": "m1", "provider_id": "openai", "session_id": "s1",
-            "input_tokens": 10_000_000, "output_tokens": 5_000_000, "cache_read_tokens": 0,
-            "cache_write_tokens": 0, "reasoning_tokens": 0, "total": 15_000_000,
-            "message_count": 2, "cost_usd": 0.25,
-        },
-        {
-            "event_key": "e1", "ts_ms": 1797650000000,
-            "time": "2026-12-19T09:15:30+08:00",
-            "client": "claude & \"code\"", "model_id": "mystery-raw", "label": "其他",
-            "source_id": "m2", "provider_id": None, "session_id": None,
-            "input_tokens": 1_000_000, "output_tokens": 0, "cache_read_tokens": 500_000,
-            "cache_write_tokens": 0, "reasoning_tokens": 0, "total": 1_500_000,
-            "message_count": 1, "cost_usd": 0.004,
-        },
-        {
-            "event_key": "e2", "ts_ms": 1797650001000,
-            "time": "2026-12-19T09:15:31+08:00",
-            "client": "", "model_id": "gpt-6.2-sol", "label": "gpt-6.2-sol",
-            "source_id": "unknown-src", "provider_id": None, "session_id": None,
-            "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
-            "cache_write_tokens": 0, "reasoning_tokens": 0, "total": 0,
-            "message_count": 0, "cost_usd": None,
-        },
-    ]
-    return {"date": "2026-12-19", "total": total, "limit": limit, "offset": offset,
-            "events": events if offset == 0 else [events[1]]}
+    return {"date": date, "has_events": True, "event_count": 3, "hours": hours}
 
 
 # ── static wiring ─────────────────────────────────────────────
@@ -252,8 +224,6 @@ def test_custom_range_and_drilldown_markup_present():
     assert "ai-plan-insight:usage-custom-range" in h
     assert 'id="usage-hourly-panel"' in h
     assert "该日期只有旧版按日汇总数据，没有逐条事件，无法查看小时明细。" in h
-    assert "逐条记录" in h
-    assert "该时段没有逐条记录" in h
     assert "点击柱子查看小时明细" in h
     assert "点击查看小时明细" in h and "旧版日汇总 · 无小时明细" in h
     # hourly panel sits between the daily chart panel and the model table
@@ -264,6 +234,46 @@ def test_custom_range_and_drilldown_markup_present():
     # hourly SVG participates in model-focus styling
     assert "#usage-hourly-svg rect[data-model] { fill: var(--seg); }" in h
     assert "#usage-hourly-svg.has-active rect[data-model]:not(.is-active)" in h
+
+
+def test_per_message_event_list_completely_removed():
+    h = read_index()
+    for token in (
+        "逐条记录",
+        "该时段没有逐条记录",
+        "usage-events",
+        "usage-event-",
+        "usage-events-toggle",
+        "usage-events-section",
+        "usage-hour-chip",
+        "USAGE_EVENTS_PAGE_SIZE",
+        "usageEventsPageBounds",
+        "renderUsageEventRows",
+        "usageEventTimeLabel",
+        "usageEventSourceLabel",
+        "resetUsageEventsState",
+        "cancelUsageEventsRequest",
+        "renderUsageEvents",
+        "fetchUsageEvents",
+        "toggleUsageEvents",
+        "usageEventsExpanded",
+        "usageEventsToken",
+        "usageEventsController",
+        "usageEventsItems",
+        "usageEventsTotal",
+        "usageEventsLoading",
+        "usageEventsError",
+        "usageEventsPage",
+        "selectedUsageHour",
+        "selectUsageHour",
+        "highlightIdx",
+        "usageHourlyLoading",
+        "/api/usage/events",
+        "按时间排序",
+        "点击小时柱可筛选时段",
+        "清除时段筛选",
+    ):
+        assert token not in h, f"removed event-list artifact still present: {token}"
 
 
 def test_custom_range_and_drilldown_present_in_html_only_once():
@@ -488,7 +498,6 @@ def test_hourly_panel_renders_chart_summary_and_other_rollup():
     fixture = make_daily_fixture()
     hourly = make_hourly_fixture(has_events=True)
     url = "/api/usage/hourly?date=2026-12-19"
-    events_url = "/api/usage/events?date=2026-12-19&limit=50&offset=0"
     out = run_drilldown_js(
         """(async () => {
           renderUsageChart(fixture);
@@ -496,8 +505,8 @@ def test_hourly_panel_renders_chart_summary_and_other_rollup():
           await new Promise(r => setTimeout(r, 5));
           return {
             hidden: element('usage-hourly-panel').hidden,
+            panelHtml: element('usage-hourly-panel').innerHTML,
             chartHtml: element('usage-hourly-chart-container').innerHTML,
-            eventsHtml: element('usage-events-section').innerHTML,
             selected: selectedUsageDate,
             model: lastUsageHourlyModel && {
               segments: lastUsageHourlyModel.segments,
@@ -508,7 +517,7 @@ def test_hourly_panel_renders_chart_summary_and_other_rollup():
           };
         })()""",
         fixture=fixture,
-        fetches={url: hourly, events_url: make_events_fixture()},
+        fetches={url: hourly},
     )
     r = out["result"]
     assert r["selected"] == "2026-12-19"
@@ -531,18 +540,22 @@ def test_hourly_panel_renders_chart_summary_and_other_rollup():
     assert 'data-model="其他"' in chart
     assert 'style="--seg:var(--series-6)"' in chart  # #008300 -> series-6
     assert 'style="--seg:var(--series-other)"' in chart
+    # no hourly column-selection overlay remains after removing hour filtering
+    assert "usage-selected-col" not in chart
     # summary: hourly sum 160 + 2,000,000 vs daily total 2,500,000 -> diff note
     assert "小时合计 2.00 M" in chart
     assert "当日总计 2.50 M" in chart
     assert "差额 0.50 M" in chart
     assert "来自仅有日汇总的设备（无小时明细）" in chart
-    # events section rendered from the events fetch
-    assert "逐条记录" in r["eventsHtml"]
-    assert "第 1-3 条，共 3 条" in r["eventsHtml"]
-    # selected column highlighted in the daily chart
+    # no per-message event section or toggle in the panel
+    assert "usage-events-section" not in r["panelHtml"]
+    assert "usage-events-toggle" not in r["panelHtml"]
+    assert "逐条记录" not in r["panelHtml"]
+    # selected day column highlighted in the daily chart
     assert 'class="usage-selected-col"' in r["dailyHtml"]
-    assert any(c["url"] == url for c in out["fetchCalls"])
-    assert any(c["url"] == events_url for c in out["fetchCalls"])
+    urls = [c["url"] for c in out["fetchCalls"]]
+    assert url in urls
+    assert not any("/api/usage/events" in u for u in urls)
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -557,16 +570,15 @@ def test_hourly_panel_header_has_date_and_weekday():
           return element('usage-hourly-panel').innerHTML;
         })()""",
         fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
-        },
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
     )
     panel = out["result"]
     assert "2026-12-19" in panel
     assert "周六" in panel
     assert "每小时用量" in panel
     assert "usage-hourly-close" in panel
+    assert "usage-events-section" not in panel
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -580,7 +592,7 @@ def test_hourly_panel_legacy_day_shows_message_and_no_events():
           await new Promise(r => setTimeout(r, 5));
           return {
             chartHtml: element('usage-hourly-chart-container').innerHTML,
-            eventsHtml: element('usage-events-section').innerHTML,
+            panelHtml: element('usage-hourly-panel').innerHTML,
             hidden: element('usage-hourly-panel').hidden,
           };
         })()""",
@@ -592,7 +604,8 @@ def test_hourly_panel_legacy_day_shows_message_and_no_events():
     assert r["chartHtml"] == (
         '<div class="usage-hourly-empty">该日期只有旧版按日汇总数据，没有逐条事件，无法查看小时明细。</div>'
     )
-    assert r["eventsHtml"] == ""
+    assert "usage-events-section" not in r["panelHtml"]
+    assert "逐条记录" not in r["panelHtml"]
     assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
@@ -614,15 +627,13 @@ def test_hourly_summary_has_no_note_when_equal_to_day_total():
           return element('usage-hourly-chart-container').innerHTML;
         })()""",
         fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
-        },
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
     )
     html = out["result"]
     assert "小时合计 0.50 M" in html
     assert "当日总计" not in html
     assert "差额" not in html
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -646,15 +657,13 @@ def test_clicking_same_day_again_collapses_panel():
           };
         })()""",
         fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
-        },
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
     )
     r = out["result"]
     assert r["opened"] == {"date": "2026-12-19", "hidden": False}
     assert r["closed"] == {"date": None, "hidden": True, "html": ""}
     assert "usage-selected-col" not in r["dailyHtml"]
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -678,14 +687,12 @@ def test_close_button_collapses_and_selection_survives_refresh():
           };
         })()""",
         fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
-        },
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
     )
     r = out["result"]
     assert r["afterRerender"] == {"date": "2026-12-19", "hidden": False}
     assert r["afterClose"] == {"date": None, "hidden": True}
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -702,12 +709,45 @@ def test_selection_closes_when_day_drops_out_of_range():
           return { date: selectedUsageDate, hidden: element('usage-hourly-panel').hidden };
         })()""",
         fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
-        },
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
     )
     assert out["result"] == {"date": None, "hidden": True}
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_clicking_hour_column_has_no_selection_or_event_request():
+    fixture = make_daily_fixture()
+    hourly = make_hourly_fixture(has_events=True)
+    out = run_drilldown_js(
+        """(async () => {
+          renderUsageChart(fixture);
+          selectUsageDay('2026-12-19');
+          await new Promise(r => setTimeout(r, 5));
+          const before = element('usage-hourly-chart-container').innerHTML;
+          const hourRect = {
+            getAttribute(n) { return n === 'data-idx' ? '9' : null; },
+            closest(sel) { return sel === '.usage-hourly-hover' ? this : null; },
+          };
+          element('usage-hourly-panel').listeners.click[0]({ target: hourRect });
+          await new Promise(r => setTimeout(r, 5));
+          const after = element('usage-hourly-chart-container').innerHTML;
+          return {
+            hidden: element('usage-hourly-panel').hidden,
+            selected: selectedUsageDate,
+            unchanged: before === after,
+            chartHtml: after,
+            eventsCalls: fetchCalls.filter(c => c.url.startsWith('/api/usage/events')).length,
+          };
+        })()""",
+        fixture=fixture,
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
+    )
+    r = out["result"]
+    assert r["hidden"] is False
+    assert r["selected"] == "2026-12-19"
+    assert r["unchanged"] is True
+    assert "usage-selected-col" not in r["chartHtml"]
+    assert r["eventsCalls"] == 0
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -739,217 +779,54 @@ def test_hourly_tooltip_format_and_empty_hour():
     assert "10:00" in r["h10"] and "无用量" in r["h10"]
 
 
-# ── event list ────────────────────────────────────────────────
-
-
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_event_rows_rendering_and_formatting():
+def test_hourly_tooltip_and_error_escape_html():
     fixture = make_daily_fixture()
-    events = make_events_fixture()
-    out = run_drilldown_js(
-        """(() => {
-          renderUsageChart(fixture);
-          return renderUsageEventRows(fixtureEvents);
-        })()""".replace("fixtureEvents", json.dumps(events["events"])),
-        fixture=fixture,
-    )
-    html = out["result"]
-    rows = re.findall(r"<tr>([\s\S]*?)</tr>", html)
-    assert len(rows) == 3
-
-    # ts_ms == 0 -> em dash time; source_id mapped to label; cost formatted; escaped
-    r0 = rows[0]
-    assert '<td class="col-left usage-event-time">—</td>' in r0
-    assert ">MacBook</td>" in r0
-    assert ">claude</td>" in r0
-    assert 'title="gpt-6.2-sol">GPT-6.2 &lt;Sol&gt;</td>' in r0
-    assert ">$0.25</td>" in r0
-    assert ">2</td>" in r0
-    assert ">15.00 M</td>" in r0  # total column
-    assert ">10.00 M</td>" in r0 and ">5.00 M</td>" in r0
-
-    # real timestamp -> HH:MM:SS sliced from `time`; unlabeled source falls back
-    r1 = rows[1]
-    assert '<td class="col-left usage-event-time">09:15:30</td>' in r1
-    assert 'title="m2">m2</td>' in r1
-    assert "claude &amp; &quot;code&quot;" in r1
-    assert '<td class="col-left col-event-model" title="mystery-raw">其他</td>' in r1
-    assert "&lt;$0.01" in r1  # formatUsd escaped
-    assert ">0.50 M</td>" in r1  # cache read
-    assert ">1.50 M</td>" in r1  # total
-    assert ">$0.25</td>" not in r1
-
-    # null cost -> dash; empty client -> dash; unknown source_id shown raw
-    r2 = rows[2]
-    assert '<td class="col-left usage-event-time">09:15:31</td>' in r2
-    assert 'title="unknown-src">unknown-src</td>' in r2
-    assert ">—</td>" in r2  # client dash
-    assert r2.count(">—</td>") == 2  # client + cost_usd null
-    assert ">0</td>" in r2  # message_count
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_event_row_escaping_blocks_html_injection():
-    ev = [{
-        "event_key": "x", "ts_ms": 0, "time": "2026-12-19T00:00:00+08:00",
-        "client": "<img src=x onerror=alert(1)>", "model_id": "m\" onmouseover=\"x",
-        "label": "<script>alert(1)</script>", "source_id": "s",
-        "input_tokens": 1, "output_tokens": 0, "total": 1,
-        "message_count": 1, "cost_usd": None,
-    }]
-    html = run_drilldown_js(
-        "renderUsageEventRows(fixtureEvents)".replace("fixtureEvents", json.dumps(ev))
-    )["result"]
-    assert "<script>" not in html
-    assert "<img" not in html
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert "&lt;img src=x onerror=alert(1)&gt;" in html
-    assert 'title="m&quot; onmouseover=&quot;x"' in html
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_usage_events_page_bounds_math():
-    out = run_drilldown_js("""(() => ({
-      empty: usageEventsPageBounds(0, 0),
-      first: usageEventsPageBounds(120, 0),
-      middle: usageEventsPageBounds(120, 1),
-      last: usageEventsPageBounds(120, 2),
-      partial: usageEventsPageBounds(51, 1),
-      exact: usageEventsPageBounds(50, 0),
-      clampedOver: usageEventsPageBounds(120, 99),
-      clampedUnder: usageEventsPageBounds(120, -3),
-    }))()""")["result"]
-    assert out["empty"] == {
-        "pageSize": 50, "total": 0, "totalPages": 1, "page": 0, "start": 0, "end": 0,
-        "hasPrev": False, "hasNext": False,
+    hourly = {
+        "date": "2026-12-19",
+        "has_events": True,
+        "event_count": 1,
+        "hours": [{
+            "hour": 9,
+            "total": 100,
+            "models": [{
+                "label": "<script>alert(1)</script>",
+                "raw_ids": ["x"],
+                "input_tokens": 60, "output_tokens": 40,
+                "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0,
+                "total": 100,
+            }],
+        }],
     }
-    assert out["first"]["start"] == 1 and out["first"]["end"] == 50
-    assert out["first"]["hasPrev"] is False and out["first"]["hasNext"] is True
-    assert out["middle"]["start"] == 51 and out["middle"]["end"] == 100
-    assert out["middle"]["hasPrev"] is True and out["middle"]["hasNext"] is True
-    assert out["last"]["start"] == 101 and out["last"]["end"] == 120
-    assert out["last"]["hasPrev"] is True and out["last"]["hasNext"] is False
-    assert out["partial"]["start"] == 51 and out["partial"]["end"] == 51
-    assert out["partial"]["hasNext"] is False
-    assert out["exact"]["totalPages"] == 1 and out["exact"]["end"] == 50
-    assert out["clampedOver"]["page"] == 2 and out["clampedOver"]["start"] == 101
-    assert out["clampedUnder"]["page"] == 0
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_event_list_pagination_and_hour_filter_fetches():
-    fixture = make_daily_fixture()
-    hourly = make_hourly_fixture(has_events=True)
-    fetches = {
-        "/api/usage/hourly?date=2026-12-19": hourly,
-        "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(total=120, offset=0),
-        "/api/usage/events?date=2026-12-19&limit=50&offset=50": make_events_fixture(total=120, offset=50),
-        "/api/usage/events?date=2026-12-19&limit=50&offset=0&hour=9": make_events_fixture(total=1, offset=0),
-        "/api/usage/events?date=2026-12-19&limit=50&offset=0&exclude_source_id=m2": make_events_fixture(total=2, offset=0),
-    }
-    out = run_drilldown_js(
-        """(async () => {
-          renderUsageChart(fixture);
-          excludedUsageSources.add('m2'); // exercises exclude pass-through only when refreshed
-          excludedUsageSources.clear();
-          selectUsageDay('2026-12-19');
-          await new Promise(r => setTimeout(r, 5));
-          const first = element('usage-events-section').innerHTML;
-          // click next via delegated handler
-          const nextBtn = { disabled: false, getAttribute(n) { return n === 'data-events-page' ? 'next' : null; },
-            closest(sel) { return sel === '.usage-events-page-btn' ? this : null; } };
-          element('usage-hourly-panel').listeners.click[0]({ target: nextBtn });
-          await new Promise(r => setTimeout(r, 5));
-          const second = element('usage-events-section').innerHTML;
-          // select hour 9 (click on hourly hover rect idx 9)
-          selectUsageHour(9);
-          await new Promise(r => setTimeout(r, 5));
-          const hourFiltered = element('usage-events-section').innerHTML;
-          // selecting the same hour again clears it, back to page 0
-          selectUsageHour(9);
-          await new Promise(r => setTimeout(r, 5));
-          const cleared = element('usage-events-section').innerHTML;
-          return { first, second, hourFiltered, cleared, hour: selectedUsageHour, page: usageEventsPage };
-        })()""",
-        fixture=fixture,
-        fetches=fetches,
-    )
-    r = out["result"]
-    assert "第 1-50 条，共 120 条" in r["first"]
-    assert 'data-events-page="prev" disabled' in r["first"]
-    assert ">1 / 3<" in r["first"]
-    assert "第 51-100 条，共 120 条" in r["second"]
-    assert ">2 / 3<" in r["second"]
-    assert len(re.findall(r"<tr>", r["second"])) == 2  # header row + one fixture row
-    assert "09:00 时段 · 显示全天" in r["hourFiltered"]
-    assert r["hour"] is None
-    assert r["page"] == 0
-    assert "09:00 时段 · 显示全天" not in r["cleared"]
-    assert "第 1-50 条，共 120 条" in r["cleared"]
-    urls = [c["url"] for c in out["fetchCalls"]]
-    assert "/api/usage/events?date=2026-12-19&limit=50&offset=0" in urls
-    assert "/api/usage/events?date=2026-12-19&limit=50&offset=50" in urls
-    assert "/api/usage/events?date=2026-12-19&limit=50&offset=0&hour=9" in urls
-    assert urls.count("/api/usage/events?date=2026-12-19&limit=50&offset=0") >= 2
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_event_list_resets_page_on_hour_change_and_empty_state():
-    fixture = make_daily_fixture()
-    hourly = make_hourly_fixture(has_events=True)
     out = run_drilldown_js(
         """(async () => {
           renderUsageChart(fixture);
           selectedUsageDate = '2026-12-19';
           openUsagePanelShell();
+          lastUsageModels = [];
           usageHourlyState = fixtureHourly;
-          usageEventsPage = 2;
-          selectUsageHour(0);
-          await new Promise(r => setTimeout(r, 5));
-          return { page: usageEventsPage, html: element('usage-events-section').innerHTML, hour: selectedUsageHour };
+          renderUsageHourlyChart();
+          showUsageHourlyTooltip(9, 400, 100);
+          const tip = element('usage-hourly-tooltip').innerHTML;
+          usageHourlyError = '<img src=x onerror=alert(1)>';
+          renderUsageHourlyChart();
+          const err = element('usage-hourly-chart-container').innerHTML;
+          return { tip, err };
         })()""".replace("fixtureHourly", json.dumps(hourly)),
         fixture=fixture,
-        fetches={"/api/usage/events?date=2026-12-19&limit=50&offset=0&hour=0": {
-            "date": "2026-12-19", "total": 0, "limit": 50, "offset": 0, "events": [],
-        }},
     )
     r = out["result"]
-    assert r["page"] == 0
-    assert r["hour"] == 0
-    assert "00:00 时段 · 显示全天" in r["html"]
-    assert "该时段没有逐条记录" in r["html"]
+    assert "<script>" not in r["tip"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r["tip"]
+    assert "<img" not in r["err"]
+    assert "&lt;img src=x onerror=alert(1)&gt;" in r["err"]
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_closing_day_clears_hour_selection_and_pagination():
-    fixture = make_daily_fixture()
-    hourly = make_hourly_fixture(has_events=True)
-    out = run_drilldown_js(
-        """(async () => {
-          renderUsageChart(fixture);
-          selectUsageDay('2026-12-19');
-          await new Promise(r => setTimeout(r, 5));
-          selectedUsageHour = 9;
-          usageEventsPage = 1;
-          closeUsageDrilldown();
-          return { date: selectedUsageDate, hour: selectedUsageHour, page: usageEventsPage,
-                   hidden: element('usage-hourly-panel').hidden };
-        })()""",
-        fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
-        },
-    )
-    assert out["result"] == {"date": None, "hour": None, "page": 0, "hidden": True}
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_hourly_and_events_fetches_include_excluded_sources():
+def test_hourly_fetch_includes_excluded_sources_and_never_requests_events():
     fixture = make_daily_fixture()
     hourly = make_hourly_fixture(has_events=True)
     hourly_url = "/api/usage/hourly?date=2026-12-19&exclude_source_id=m1&exclude_source_id=m3"
-    events_url = "/api/usage/events?date=2026-12-19&limit=50&offset=0&exclude_source_id=m1&exclude_source_id=m3"
     out = run_drilldown_js(
         """(async () => {
           renderUsageChart(fixture);
@@ -957,15 +834,20 @@ def test_hourly_and_events_fetches_include_excluded_sources():
           excludedUsageSources.add('m1');
           selectUsageDay('2026-12-19');
           await new Promise(r => setTimeout(r, 5));
-          return element('usage-events-section').innerHTML;
+          return {
+            chartHtml: element('usage-hourly-chart-container').innerHTML,
+            panelHtml: element('usage-hourly-panel').innerHTML,
+          };
         })()""",
         fixture=fixture,
-        fetches={hourly_url: hourly, events_url: make_events_fixture()},
+        fetches={hourly_url: hourly},
     )
+    r = out["result"]
     urls = [c["url"] for c in out["fetchCalls"]]
     assert hourly_url in urls
-    assert events_url in urls
-    assert "逐条记录" in out["result"]
+    assert not any("/api/usage/events" in u for u in urls)
+    assert 'id="usage-hourly-svg"' in r["chartHtml"]
+    assert "usage-events-section" not in r["panelHtml"]
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -978,33 +860,34 @@ def test_auto_refresh_keeps_drilldown_fresh_without_duplicate_listeners():
           selectUsageDay('2026-12-19');
           await new Promise(r => setTimeout(r, 5));
           const hourlyBefore = fetchCalls.filter(c => c.url.startsWith('/api/usage/hourly')).length;
-          const eventsBefore = fetchCalls.filter(c => c.url.startsWith('/api/usage/events')).length;
           refreshUsageChart();
           refreshUsageChart();
           await new Promise(r => setTimeout(r, 10));
           const hourlyAfter = fetchCalls.filter(c => c.url.startsWith('/api/usage/hourly')).length;
-          const eventsAfter = fetchCalls.filter(c => c.url.startsWith('/api/usage/events')).length;
           return {
-            hourlyBefore, eventsBefore, hourlyAfter, eventsAfter,
+            hourlyBefore, hourlyAfter,
+            eventsCalls: fetchCalls.filter(c => c.url.startsWith('/api/usage/events')).length,
             panelClickListeners: (element('usage-hourly-panel').listeners.click || []).length,
             panelMoveListeners: (element('usage-hourly-panel').listeners.mousemove || []).length,
             selected: selectedUsageDate,
+            chartHtml: element('usage-hourly-chart-container').innerHTML,
           };
         })()""",
         fixture=fixture,
         fetches={
             "/api/usage/timeseries?days=90": fixture,
             "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": make_events_fixture(),
         },
     )
     r = out["result"]
+    assert r["hourlyBefore"] == 1
     assert r["hourlyAfter"] >= r["hourlyBefore"] + 1
-    assert r["eventsAfter"] >= r["eventsBefore"] + 1
+    assert r["eventsCalls"] == 0
     # Listeners were bound once on the persistent panel, not per refresh
     assert r["panelClickListeners"] == 1
     assert r["panelMoveListeners"] == 1
     assert r["selected"] == "2026-12-19"
+    assert 'id="usage-hourly-svg"' in r["chartHtml"]
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -1021,50 +904,7 @@ def test_hourly_error_state_renders_message():
         fetches={"/api/usage/hourly?date=2026-12-19": {"__status": 500}},
     )
     assert "加载失败：HTTP 500" in out["result"]
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_events_error_state_renders_message():
-    fixture = make_daily_fixture()
-    hourly = make_hourly_fixture(has_events=True)
-    out = run_drilldown_js(
-        """(async () => {
-          renderUsageChart(fixture);
-          selectUsageDay('2026-12-19');
-          await new Promise(r => setTimeout(r, 5));
-          return element('usage-events-section').innerHTML;
-        })()""",
-        fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": {"__status": 503},
-        },
-    )
-    html = out["result"]
-    assert "逐条记录" in html
-    assert "加载失败：HTTP 503" in html
-
-
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_events_empty_state_renders_message():
-    fixture = make_daily_fixture()
-    hourly = make_hourly_fixture(has_events=True)
-    out = run_drilldown_js(
-        """(async () => {
-          renderUsageChart(fixture);
-          selectUsageDay('2026-12-19');
-          await new Promise(r => setTimeout(r, 5));
-          return element('usage-events-section').innerHTML;
-        })()""",
-        fixture=fixture,
-        fetches={
-            "/api/usage/hourly?date=2026-12-19": hourly,
-            "/api/usage/events?date=2026-12-19&limit=50&offset=0": {
-                "date": "2026-12-19", "total": 0, "limit": 50, "offset": 0, "events": [],
-            },
-        },
-    )
-    assert "该时段没有逐条记录" in out["result"]
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
