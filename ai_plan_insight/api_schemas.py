@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 
 class UsageDetailResponse(BaseModel):
@@ -260,21 +260,64 @@ class UsageEvent(BaseModel):
     `ts_ms` is unix milliseconds UTC; when > 0 the server derives the UTC+8
     calendar day from it (any supplied `date` is ignored). `ts_ms == 0` has no
     timestamp and therefore requires `date`.
+
+    Accepts both the server's snake_case names and the tokscale
+    `events --json` camelCase names (the reporter forwards those verbatim).
     """
-    event_key: str = Field(min_length=1, max_length=200)
-    ts_ms: int = Field(ge=0)
+    model_config = ConfigDict(populate_by_name=True)
+
+    event_key: str = Field(
+        min_length=1, max_length=200,
+        validation_alias=AliasChoices("event_key", "eventKey"),
+    )
+    ts_ms: int = Field(
+        ge=0, validation_alias=AliasChoices("ts_ms", "timestamp"),
+    )
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     client: str = ""
-    model_id: str = Field(min_length=1)
-    provider_id: str | None = None
-    session_id: str | None = None
-    input_tokens: int = Field(ge=0)
-    output_tokens: int = Field(ge=0)
-    cache_read_tokens: int = Field(default=0, ge=0)
-    cache_write_tokens: int = Field(default=0, ge=0)
-    reasoning_tokens: int = Field(default=0, ge=0)
-    message_count: int = Field(default=1, ge=0)
-    cost_usd: float | None = None
+    model_id: str = Field(
+        min_length=1, validation_alias=AliasChoices("model_id", "model"),
+    )
+    provider_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("provider_id", "provider"),
+    )
+    session_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("session_id", "sessionId"),
+    )
+    input_tokens: int = Field(
+        ge=0, validation_alias=AliasChoices("input_tokens", "input"),
+    )
+    output_tokens: int = Field(
+        ge=0, validation_alias=AliasChoices("output_tokens", "output"),
+    )
+    cache_read_tokens: int = Field(
+        default=0, ge=0,
+        validation_alias=AliasChoices("cache_read_tokens", "cacheRead"),
+    )
+    cache_write_tokens: int = Field(
+        default=0, ge=0,
+        validation_alias=AliasChoices("cache_write_tokens", "cacheWrite"),
+    )
+    reasoning_tokens: int = Field(
+        default=0, ge=0,
+        validation_alias=AliasChoices("reasoning_tokens", "reasoning"),
+    )
+    message_count: int = Field(
+        default=1, ge=0,
+        validation_alias=AliasChoices("message_count", "messageCount"),
+    )
+    cost_usd: float | None = Field(
+        default=None, validation_alias=AliasChoices("cost_usd", "cost"),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_date_is_none(cls, data):
+        # tokscale emits `date: ""` when the event has no local day; treat an
+        # empty string as absent (ts_ms > 0 derives the day anyway).
+        if isinstance(data, dict) and data.get("date") == "":
+            data = {**data, "date": None}
+        return data
 
     @model_validator(mode="after")
     def _require_date_when_no_ts(self) -> "UsageEvent":

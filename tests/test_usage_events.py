@@ -206,6 +206,99 @@ def test_events_ts_zero_without_date_returns_422(usage_db):
     assert resp.status_code == 422
 
 
+def test_events_accepts_tokscale_camel_case_and_matches_snake_case(usage_db):
+    """The reporter forwards tokscale's camelCase event JSON verbatim; both
+    casings must ingest to identical rows."""
+    client = TestClient(web.app)
+    ts = _utc8(2026, 12, 19, 10, 30)
+    snake = {
+        "event_key": "k1",
+        "ts_ms": ts,
+        "date": "2026-12-19",
+        "client": "claude",
+        "model_id": "claude-opus-5-5",
+        "provider_id": "anthropic",
+        "session_id": "sess-1",
+        "input_tokens": 100,
+        "output_tokens": 50,
+        "cache_read_tokens": 20,
+        "cache_write_tokens": 10,
+        "reasoning_tokens": 5,
+        "message_count": 3,
+        "cost_usd": 1.25,
+    }
+    camel = {
+        "eventKey": "k1",
+        "timestamp": ts,
+        "date": "2026-12-19",
+        "client": "claude",
+        "model": "claude-opus-5-5",
+        "provider": "anthropic",
+        "sessionId": "sess-1",
+        "input": 100,
+        "output": 50,
+        "cacheRead": 20,
+        "cacheWrite": 10,
+        "reasoning": 5,
+        "messageCount": 3,
+        "cost": 1.25,
+    }
+
+    r_snake = client.post("/api/usage/events", json={"source_id": "m1", "events": [snake]})
+    assert r_snake.status_code == 200, r_snake.text
+    r_camel = client.post("/api/usage/events", json={"source_id": "m2", "events": [camel]})
+    assert r_camel.status_code == 200, r_camel.text
+    assert r_camel.json()["inserted"] == 1
+    assert r_camel.json()["dates"] == ["2026-12-19"]
+
+    with closing(sqlite3.connect(usage_db)) as conn:
+        cols = (
+            "event_key, ts_ms, date, client, model_id, provider_id, session_id, "
+            "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, "
+            "reasoning_tokens, message_count, cost_usd"
+        )
+        rows = {
+            r[0]: r[1:]
+            for r in conn.execute(
+                f"SELECT source_id, {cols} FROM usage_event ORDER BY source_id"
+            ).fetchall()
+        }
+    assert rows["m1"] == rows["m2"]
+    assert rows["m2"] == (
+        "k1", ts, "2026-12-19", "claude", "claude-opus-5-5", "anthropic",
+        "sess-1", 100, 50, 20, 10, 5, 3, 1.25,
+    )
+    # re-sending the camelCase event is unchanged (idempotent key match)
+    again = client.post("/api/usage/events", json={"source_id": "m2", "events": [camel]})
+    assert again.json()["unchanged"] == 1
+
+
+def test_events_empty_date_string_treated_as_none(usage_db):
+    client = TestClient(web.app)
+    # ts_ms > 0: derived date wins, empty date string is accepted
+    resp = client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [{
+            "eventKey": "e1", "timestamp": _utc8(2026, 12, 19, 0, 30),
+            "date": "", "model": "claude-opus-5-5", "input": 10, "output": 5,
+        }],
+    })
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["dates"] == ["2026-12-19"]
+    # snake_case spelling too
+    resp = client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e2", _utc8(2026, 12, 18, 12), date="")],
+    })
+    assert resp.status_code == 200, resp.text
+    # ts_ms == 0 with date "" still requires a real date -> 422
+    resp = client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [_ev("e3", 0, date="")],
+    })
+    assert resp.status_code == 422
+
+
 def test_events_validation_errors(usage_db):
     client = TestClient(web.app)
     assert client.post("/api/usage/events", json={
