@@ -928,6 +928,202 @@ def test_timeseries_from_to_validation_errors(usage_db):
     ).status_code == 422  # 367 days
 
 
+# ── exclude / hour filters & timeseries has_events ────────────
+
+
+def test_timeseries_days_report_has_events_and_event_count(usage_db):
+    client = TestClient(web.app)
+    # 2026-12-19: two event rows from m1; 2026-12-20: one event from m2;
+    # 2026-12-21: legacy daily report only (no usage_event rows).
+    client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [
+            _ev("a", _utc8(2026, 12, 19, 9), input_tokens=10),
+            _ev("b", _utc8(2026, 12, 19, 10), input_tokens=20),
+        ],
+    })
+    client.post("/api/usage/events", json={
+        "source_id": "m2",
+        "events": [_ev("c", _utc8(2026, 12, 20, 9), input_tokens=30)],
+    })
+    client.post("/api/usage/report", json={
+        "source_id": "m3",
+        "points": [{"date": "2026-12-21", "model_id": "glm-5.2",
+                    "input_tokens": 50, "output_tokens": 0}],
+    })
+
+    body = client.get(
+        "/api/usage/timeseries", params={"from": "2026-12-18", "to": "2026-12-22"}
+    ).json()
+    by_date = {d["date"]: d for d in body["days"]}
+    assert by_date["2026-12-18"]["has_events"] is False  # empty fill day
+    assert by_date["2026-12-18"]["event_count"] == 0
+    assert by_date["2026-12-19"]["has_events"] is True
+    assert by_date["2026-12-19"]["event_count"] == 2
+    assert by_date["2026-12-20"]["has_events"] is True
+    assert by_date["2026-12-20"]["event_count"] == 1
+    # legacy-only day: usage_point row present but no events
+    assert by_date["2026-12-21"]["has_events"] is False
+    assert by_date["2026-12-21"]["event_count"] == 0
+    assert by_date["2026-12-21"]["models"][0]["total"] == 50
+
+    # exclude filter: m1 excluded -> 12-19 no longer counts events
+    excluded = client.get(
+        "/api/usage/timeseries",
+        params={"from": "2026-12-18", "to": "2026-12-22", "exclude_source_id": "m1"},
+    ).json()
+    ex_by_date = {d["date"]: d for d in excluded["days"]}
+    assert ex_by_date["2026-12-19"]["has_events"] is False
+    assert ex_by_date["2026-12-19"]["event_count"] == 0
+    assert ex_by_date["2026-12-20"]["has_events"] is True
+    assert ex_by_date["2026-12-20"]["event_count"] == 1
+
+    # exclude m2 as well -> 12-20 drops out of events too
+    both = client.get(
+        "/api/usage/timeseries",
+        params=[
+            ("from", "2026-12-18"),
+            ("to", "2026-12-22"),
+            ("exclude_source_id", "m1"),
+            ("exclude_source_id", "m2"),
+        ],
+    ).json()
+    assert all(d["event_count"] == 0 and d["has_events"] is False for d in both["days"])
+
+
+def test_hourly_exclude_source_filter_and_combined_with_source_id(usage_db):
+    client = TestClient(web.app)
+    day = "2026-12-19"
+    client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [
+            _ev("a", _utc8(2026, 12, 19, 9), input_tokens=100, output_tokens=0),
+            _ev("z", 0, date=day, input_tokens=7, output_tokens=3),
+        ],
+    })
+    client.post("/api/usage/events", json={
+        "source_id": "m2",
+        "events": [_ev("b", _utc8(2026, 12, 19, 9), input_tokens=10, output_tokens=0)],
+    })
+    client.post("/api/usage/events", json={
+        "source_id": "m3",
+        "events": [_ev("c", _utc8(2026, 12, 19, 9), input_tokens=1, output_tokens=0)],
+    })
+
+    ex = client.get(
+        "/api/usage/hourly", params={"date": day, "exclude_source_id": "m2"}
+    ).json()
+    assert ex["has_events"] is True
+    assert ex["event_count"] == 3  # m1 a + z, m3 c
+    assert ex["hours"][9]["total"] == 101  # 100 (m1) + 1 (m3)
+
+    ex2 = client.get(
+        "/api/usage/hourly",
+        params=[("date", day), ("exclude_source_id", "m2"), ("exclude_source_id", "m3")],
+    ).json()
+    assert ex2["event_count"] == 2
+    assert ex2["hours"][9]["models"][0]["total"] == 100
+    assert ex2["hours"][0]["total"] == 10
+
+    # all sources excluded -> empty like a day without events
+    none = client.get(
+        "/api/usage/hourly",
+        params=[
+            ("date", day),
+            ("exclude_source_id", "m1"),
+            ("exclude_source_id", "m2"),
+            ("exclude_source_id", "m3"),
+        ],
+    ).json()
+    assert none["has_events"] is False
+    assert none["event_count"] == 0
+    assert all(h["total"] == 0 for h in none["hours"])
+
+    # source_id and exclude together: only m1, minus m1 -> empty
+    combo = client.get(
+        "/api/usage/hourly",
+        params={"date": day, "source_id": "m1", "exclude_source_id": "m2"},
+    ).json()
+    assert combo["event_count"] == 2
+    assert combo["hours"][9]["total"] == 100
+    disjoint = client.get(
+        "/api/usage/hourly",
+        params={"date": day, "source_id": "m1", "exclude_source_id": "m1"},
+    ).json()
+    assert disjoint["has_events"] is False
+    assert disjoint["event_count"] == 0
+
+
+def test_events_list_hour_filter_exclude_and_validation(usage_db):
+    client = TestClient(web.app)
+    day = "2026-12-19"
+    client.post("/api/usage/events", json={
+        "source_id": "m1",
+        "events": [
+            _ev("z", 0, date=day, input_tokens=5),
+            _ev("h9a", _utc8(2026, 12, 19, 9, 0), input_tokens=1),
+            _ev("h9b", _utc8(2026, 12, 19, 9, 59), input_tokens=2),
+            _ev("h10", _utc8(2026, 12, 19, 10, 0), input_tokens=3),
+            _ev("h23", _utc8(2026, 12, 19, 23, 30), input_tokens=4),
+        ],
+    })
+    client.post("/api/usage/events", json={
+        "source_id": "m2",
+        "events": [_ev("other9", _utc8(2026, 12, 19, 9, 30), input_tokens=6)],
+    })
+
+    # hour 0 includes the ts_ms == 0 event
+    h0 = client.get("/api/usage/events", params={"date": day, "hour": 0}).json()
+    assert [e["event_key"] for e in h0["events"]] == ["z"]
+    assert h0["total"] == 1
+
+    h9 = client.get("/api/usage/events", params={"date": day, "hour": 9}).json()
+    assert [e["event_key"] for e in h9["events"]] == ["h9a", "other9", "h9b"]
+    assert h9["total"] == 3
+
+    h23 = client.get("/api/usage/events", params={"date": day, "hour": 23}).json()
+    assert [e["event_key"] for e in h23["events"]] == ["h23"]
+
+    # hour with no events
+    empty = client.get("/api/usage/events", params={"date": day, "hour": 12}).json()
+    assert empty["total"] == 0 and empty["events"] == []
+
+    # total counts after hour + exclude filters (paginated too)
+    filtered = client.get(
+        "/api/usage/events",
+        params={"date": day, "hour": 9, "exclude_source_id": "m2", "limit": 1, "offset": 0},
+    ).json()
+    assert filtered["total"] == 2
+    assert [e["event_key"] for e in filtered["events"]] == ["h9a"]
+    page2 = client.get(
+        "/api/usage/events",
+        params={"date": day, "hour": 9, "exclude_source_id": "m2", "limit": 1, "offset": 1},
+    ).json()
+    assert [e["event_key"] for e in page2["events"]] == ["h9b"]
+
+    all_day = client.get(
+        "/api/usage/events", params={"date": day, "exclude_source_id": "m2"}
+    ).json()
+    assert all_day["total"] == 5
+    assert all(e["source_id"] == "m1" for e in all_day["events"])
+
+    # exclude + source_id together
+    disjoint = client.get(
+        "/api/usage/events",
+        params={"date": day, "source_id": "m1", "exclude_source_id": "m1"},
+    ).json()
+    assert disjoint["total"] == 0
+
+    # out-of-range hour is a 422
+    for bad in (-1, 24, 99):
+        assert client.get(
+            "/api/usage/events", params={"date": day, "hour": bad}
+        ).status_code == 422
+    assert client.get(
+        "/api/usage/events", params={"date": day, "hour": "x"}
+    ).status_code == 422
+
+
 # ── push auth ─────────────────────────────────────────────────
 
 

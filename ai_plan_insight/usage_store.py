@@ -889,6 +889,7 @@ def query_hourly(
     alias_lookup: Mapping[str, str],
     *,
     source_id: str | None = None,
+    exclude_source_ids: Sequence[str] = (),
 ) -> dict[str, Any]:
     """24 UTC+8 hour buckets for `day`, alias-resolved per (hour, label)."""
     where = "date = ?"
@@ -896,6 +897,10 @@ def query_hourly(
     if source_id:
         where += " AND source_id = ?"
         params.append(source_id)
+    if exclude_source_ids:
+        placeholders = ", ".join("?" for _ in exclude_source_ids)
+        where += f" AND source_id NOT IN ({placeholders})"
+        params.extend(exclude_source_ids)
     rows = conn.execute(
         "SELECT ts_ms, model_id, input_tokens, output_tokens, cache_read_tokens, "
         "cache_write_tokens, reasoning_tokens "
@@ -960,6 +965,15 @@ def query_hourly(
     }
 
 
+# UTC+8 hour (0..23) of an event row. ts_ms == 0 has no clock time and lands
+# in hour 0, matching query_hourly's bucket fallback. Kept as a SQL expression
+# so the hour filter applies before LIMIT/OFFSET (and the total count matches).
+_EVENT_HOUR_SQL = (
+    "CASE WHEN ts_ms = 0 THEN 0 "
+    "ELSE ((ts_ms / 1000 + 28800) % 86400) / 3600 END"
+)
+
+
 def query_event_list(
     conn: sqlite3.Connection,
     day: str,
@@ -967,6 +981,8 @@ def query_event_list(
     *,
     source_id: str | None = None,
     model_id: str | None = None,
+    exclude_source_ids: Sequence[str] = (),
+    hour: int | None = None,
     limit: int = 200,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -981,6 +997,13 @@ def query_event_list(
     if model_id:
         clauses.append("model_id = ?")
         params.append(model_id)
+    if exclude_source_ids:
+        placeholders = ", ".join("?" for _ in exclude_source_ids)
+        clauses.append(f"source_id NOT IN ({placeholders})")
+        params.extend(exclude_source_ids)
+    if hour is not None:
+        clauses.append(f"{_EVENT_HOUR_SQL} = ?")
+        params.append(int(hour))
     where = " AND ".join(clauses)
     total = conn.execute(
         f"SELECT COUNT(*) FROM usage_event WHERE {where}", params
@@ -1183,6 +1206,33 @@ def list_timeseries_sources(
         "LEFT JOIN source USING (source_id) ORDER BY devices.source_id",
         (start.isoformat(), end.isoformat()),
     ).fetchall()
+
+
+def count_events_by_date(
+    conn: sqlite3.Connection,
+    days: int,
+    *,
+    exclude_source_ids: Sequence[str] = (),
+    end_date: date | None = None,
+) -> dict[str, int]:
+    """Per-day `usage_event` row counts for the same window as query_timeseries.
+
+    Applies the same `exclude_source_ids` filter so a day's `has_events` /
+    `event_count` reflects only the sources currently included in the chart.
+    """
+    start, end = timeseries_date_bounds(days, end_date)
+    source_filter = ""
+    params: list[Any] = [start.isoformat(), end.isoformat()]
+    if exclude_source_ids:
+        placeholders = ", ".join("?" for _ in exclude_source_ids)
+        source_filter = f"AND source_id NOT IN ({placeholders})"
+        params.extend(exclude_source_ids)
+    rows = conn.execute(
+        "SELECT date, COUNT(*) FROM usage_event "
+        f"WHERE date BETWEEN ? AND ? {source_filter} GROUP BY date",
+        params,
+    ).fetchall()
+    return {d: int(n or 0) for d, n in rows}
 
 
 def list_raw_model_usage(conn: sqlite3.Connection, days: int) -> list[tuple[str, int]]:

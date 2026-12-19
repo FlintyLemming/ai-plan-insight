@@ -828,6 +828,67 @@
     background: var(--pill-active);
     color: var(--ink);
   }
+  .usage-custom-range {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 4px;
+    background: var(--pill-track);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+  }
+  .usage-custom-range.active {
+    border-color: var(--ink);
+    background: var(--pill-active);
+  }
+  .usage-custom-range input[type="date"] {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink);
+    border-radius: var(--rounded-sm);
+    height: 30px;
+    padding: 0 6px;
+    font-size: 13px;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+    max-width: 100%;
+  }
+  .usage-custom-range.active input[type="date"] {
+    border-color: var(--hairline);
+    background: var(--surface-card);
+  }
+  .usage-custom-range input[type="date"]:focus { outline: none; border-color: var(--ink); }
+  .usage-custom-sep {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .usage-custom-apply {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--body);
+    border-radius: var(--rounded-sm);
+    height: 30px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .usage-custom-apply:hover { color: var(--ink); }
+  .usage-custom-range.active .usage-custom-apply {
+    border-color: var(--hairline);
+    background: var(--surface-card);
+    color: var(--ink);
+  }
+  .usage-custom-error {
+    flex-basis: 100%;
+    color: var(--error);
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: right;
+  }
 
   /* ---- Model usage view ---- */
   .panel {
@@ -944,7 +1005,9 @@
   /* Segments carry their series token in --seg (see seriesColor), so the
      focus rule below can still override the fill. */
   #usage-svg rect[data-model] { fill: var(--seg); }
+  #usage-hourly-svg rect[data-model] { fill: var(--seg); }
   .usage-hover { cursor: pointer; }
+  .usage-selected-col { fill: var(--ink); opacity: 0.07; pointer-events: none; }
   /* Focus mode: hovering a legend item or a table row dims every model but
      one, across the bars and the legend at once. Pointer devices only —
      there is no hover on touch, so the rules must not stick there. */
@@ -953,6 +1016,7 @@
        a model outside the top 8 lights up an "其他" band nobody can pick out
        from the bar around it. */
     #usage-svg.has-active rect[data-model]:not(.is-active) { fill: var(--chart-dim); }
+    #usage-hourly-svg.has-active rect[data-model]:not(.is-active) { fill: var(--chart-dim); }
     .usage-legend.has-active .usage-legend-item:not(.is-active) { opacity: 0.3; }
     .usage-legend-item { cursor: default; transition: opacity 0.12s ease; }
   }
@@ -1040,9 +1104,96 @@
     font-family: var(--font-mono);
   }
   .usage-tooltip-tokens { font-variant-numeric: tabular-nums; color: var(--body); }
+  .usage-tooltip-hint {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 11px;
+  }
   #usage-table-container { margin-top: 16px; }
   @media (min-width: 640px) {
     #usage-table-container { margin-top: 24px; }
+  }
+  /* ---- Hourly drill-down + per-message events ---- */
+  #usage-hourly-panel { margin-top: 16px; }
+  @media (min-width: 640px) {
+    #usage-hourly-panel { margin-top: 24px; }
+  }
+  .usage-hourly-head { align-items: center; }
+  .usage-hourly-weekday {
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 14px;
+  }
+  .usage-hourly-close {
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
+    color: var(--body);
+    border-radius: var(--rounded-sm);
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .usage-hourly-close:hover { color: var(--ink); border-color: var(--muted-soft); }
+  .usage-hourly-chart-container { position: relative; width: 100%; }
+  .usage-hourly-summary {
+    margin-top: 12px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+  .usage-hourly-empty {
+    color: var(--muted);
+    font-size: 14px;
+    padding: 1.5rem 0;
+    line-height: 1.6;
+  }
+  .usage-events-section { margin-top: 20px; }
+  .usage-events-head-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+  .usage-hour-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--rounded-pill);
+    background: transparent;
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .usage-hour-chip:hover { background: var(--canvas-soft); }
+  .usage-events-table th.col-left,
+  .usage-events-table td.col-left { text-align: left; }
+  .usage-events-table td.usage-event-time,
+  .usage-events-table td.col-event-model {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--ink);
+  }
+  .usage-events-table td.usage-event-time { color: var(--body); }
+  .usage-events-table td.usage-event-device,
+  .usage-events-table td.usage-event-client {
+    color: var(--body);
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .usage-events-page-num {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    padding: 0 4px;
   }
   .usage-table-wrap {
     background: var(--surface-card);
@@ -1291,6 +1442,13 @@
             <button class="range-pill" data-range="30">30天</button>
             <button class="range-pill" data-range="7">7天</button>
           </div>
+          <div class="usage-custom-range" id="usage-custom-range" role="group" aria-label="自定义日期范围">
+            <input type="date" id="usage-custom-from" aria-label="开始日期">
+            <span class="usage-custom-sep">至</span>
+            <input type="date" id="usage-custom-to" aria-label="结束日期">
+            <button type="button" class="usage-custom-apply" id="usage-custom-apply">应用</button>
+            <div class="usage-custom-error" id="usage-custom-error" role="alert" hidden></div>
+          </div>
         </div>
       </div>
     </section>
@@ -1303,11 +1461,12 @@
       <div class="panel">
         <div class="panel-head">
           <div class="panel-title">每日用量</div>
-          <div class="panel-note">按模型堆叠 · 前 8 个模型单独着色</div>
+          <div class="panel-note">按模型堆叠 · 前 8 个模型单独着色 · 点击柱子查看小时明细</div>
         </div>
         <div class="usage-source-filters" id="usage-source-filters" role="group" aria-label="筛选设备" hidden></div>
         <div id="usage-chart-container"></div>
       </div>
+      <div class="panel" id="usage-hourly-panel" hidden></div>
       <div id="usage-table-container"></div>
       <div id="stale-sources-container"></div>
     </div>
@@ -1441,18 +1600,132 @@ if (!TABLE_PAGE_SIZES.includes(tablePageSize)) tablePageSize = 10;
 let tableCurrentPage = 1;
 let tableAllModels = [];
 
+// Optional custom from/to range in the usage header. When set it overrides
+// the 7/30/90 pills (which then show no active state); clicking a pill clears
+// it. Persisted as JSON {from,to} under CUSTOM_RANGE_KEY.
+const CUSTOM_RANGE_KEY = 'ai-plan-insight:usage-custom-range';
+const CUSTOM_RANGE_MAX_DAYS = 366;
+let usageCustomRange = null;
+let usageCustomRangeError = '';
+
+const usageCustomRangeEl = document.getElementById('usage-custom-range');
+const usageCustomFromEl = document.getElementById('usage-custom-from');
+const usageCustomToEl = document.getElementById('usage-custom-to');
+const usageCustomApplyEl = document.getElementById('usage-custom-apply');
+const usageCustomErrorEl = document.getElementById('usage-custom-error');
+
+// Accepts only real calendar dates written as YYYY-MM-DD.
+function isValidIsoDate(value) {
+  const s = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+// Inclusive day span between two YYYY-MM-DD dates (UTC math avoids DST skew).
+function usageDateSpanDays(from, to) {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000) + 1;
+}
+
+// Client-side mirror of the server's 422 checks. Returns
+// {ok:true, from, to} or {ok:false, error}.
+function validateUsageCustomRange(from, to) {
+  if (!from || !to) return { ok: false, error: '请选择开始和结束日期' };
+  if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
+    return { ok: false, error: '日期格式无效' };
+  }
+  if (from > to) return { ok: false, error: '开始日期不能晚于结束日期' };
+  if (usageDateSpanDays(from, to) > CUSTOM_RANGE_MAX_DAYS) {
+    return { ok: false, error: `日期跨度不能超过 ${CUSTOM_RANGE_MAX_DAYS} 天` };
+  }
+  return { ok: true, from, to };
+}
+
+// Range part of the /api/usage/timeseries query for the current mode.
+function usageRangeParams(target) {
+  target = target || new URLSearchParams();
+  if (usageCustomRange) {
+    target.set('from', usageCustomRange.from);
+    target.set('to', usageCustomRange.to);
+  } else {
+    target.set('days', String(usageRange));
+  }
+  return target;
+}
+
+function loadUsageCustomRange() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_RANGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const check = validateUsageCustomRange(parsed.from, parsed.to);
+    return check.ok ? { from: check.from, to: check.to } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// `preserveInputs` keeps whatever the user typed in the two date fields
+// (used when validation fails so they can fix it); otherwise the inputs
+// mirror the active custom range (or empty out when pills are active).
+function syncUsageRangeControls(preserveInputs) {
+  const custom = !!usageCustomRange;
+  if (usageCustomRangeEl) usageCustomRangeEl.classList.toggle('active', custom);
+  if (!preserveInputs) {
+    if (usageCustomFromEl) usageCustomFromEl.value = custom ? usageCustomRange.from : '';
+    if (usageCustomToEl) usageCustomToEl.value = custom ? usageCustomRange.to : '';
+  }
+  if (usageCustomErrorEl) {
+    usageCustomErrorEl.textContent = usageCustomRangeError;
+    usageCustomErrorEl.hidden = !usageCustomRangeError;
+  }
+  document.querySelectorAll('.range-pill').forEach(btn => {
+    btn.classList.toggle('active', !custom && Number(btn.getAttribute('data-range')) === usageRange);
+  });
+}
+
 function syncUsageRangePills(range) {
   document.querySelectorAll('.range-pill').forEach(btn => {
-    btn.classList.toggle('active', Number(btn.getAttribute('data-range')) === range);
+    btn.classList.toggle('active', !usageCustomRange && Number(btn.getAttribute('data-range')) === range);
   });
+}
+
+function clearUsageCustomRange() {
+  usageCustomRange = null;
+  usageCustomRangeError = '';
+  localStorage.removeItem(CUSTOM_RANGE_KEY);
 }
 
 function applyUsageRange(range) {
   if (range !== usageRange) usageSourceFilters.hidden = true;
   usageRange = range;
+  if (usageCustomRange) clearUsageCustomRange();
   tableCurrentPage = 1;
   localStorage.setItem(RANGE_KEY, String(range));
-  syncUsageRangePills(range);
+  syncUsageRangeControls();
+  refreshUsageChart();
+  scheduleAutoRefresh();
+}
+
+function applyUsageCustomRange(from, to) {
+  const check = validateUsageCustomRange(from, to);
+  if (!check.ok) {
+    // Keep the previous range in effect and the typed dates in the inputs so
+    // the user can correct them; show the inline message only.
+    usageCustomRangeError = check.error;
+    syncUsageRangeControls(true);
+    return;
+  }
+  usageCustomRange = { from: check.from, to: check.to };
+  usageCustomRangeError = '';
+  usageSourceFilters.hidden = true;
+  tableCurrentPage = 1;
+  localStorage.setItem(CUSTOM_RANGE_KEY, JSON.stringify(usageCustomRange));
+  syncUsageRangeControls();
   refreshUsageChart();
   scheduleAutoRefresh();
 }
@@ -1461,7 +1734,27 @@ document.querySelectorAll('.range-pill').forEach(btn => {
   btn.addEventListener('click', () => applyUsageRange(Number(btn.getAttribute('data-range'))));
 });
 
-syncUsageRangePills(usageRange);
+if (usageCustomApplyEl) {
+  usageCustomApplyEl.addEventListener('click', () => {
+    applyUsageCustomRange(
+      usageCustomFromEl ? usageCustomFromEl.value : '',
+      usageCustomToEl ? usageCustomToEl.value : ''
+    );
+  });
+}
+
+// Editing either date clears the previous inline validation message.
+[usageCustomFromEl, usageCustomToEl].forEach(input => {
+  if (!input) return;
+  input.addEventListener('input', () => {
+    if (!usageCustomRangeError) return;
+    usageCustomRangeError = '';
+    syncUsageRangeControls(true);
+  });
+});
+
+usageCustomRange = loadUsageCustomRange();
+syncUsageRangeControls();
 
 // Categorical order is the CVD-safety mechanism (validated adjacent pairs on
 // white); keep it in sync with USAGE_PALETTE in web.py, which assigns colors.
@@ -1545,9 +1838,13 @@ function chartGroupFor(label) {
 function setActiveUsageModel(label) {
   if (activeUsageModel === label) return;
   activeUsageModel = label;
+  // Both charts (daily + hourly drill-down) carry data-model segments, so a
+  // legend hover or table row hover lights up whichever is showing. Chart
+  // roots are recreated by each render; the legend is not.
   const svgEl = document.getElementById('usage-svg');
+  const hourlySvgEl = document.getElementById('usage-hourly-svg');
   const legendEl = document.querySelector('.usage-legend');
-  [svgEl, legendEl].forEach(root => {
+  [svgEl, hourlySvgEl, legendEl].forEach(root => {
     if (!root) return;
     root.classList.toggle('has-active', label !== null);
     root.querySelectorAll('[data-model]').forEach(el => {
@@ -1574,6 +1871,92 @@ function formatUsageDate(label) {
   return String(label);
 }
 
+// Builds the SVG for one stacked bar series: `segments` are {label, color}
+// in stack order (bottom -> top); `values` is one {total, byLabel(label ->
+// token cell)} per column; `xLabels` one string per column. `hoverClass`
+// defaults to the daily chart's `.usage-hover`; `highlightIdx` (optional)
+// draws a translucent full-column overlay for the selected column.
+function buildUsageStackedChartSvg({
+  idPrefix, values, segments, xLabels, maxBarPx, labelEvery,
+  hoverClass = 'usage-hover', highlightIdx = -1,
+}) {
+  const W = 1000, H = 400;
+  const isMobile = window.innerWidth < 640;
+  const padL = isMobile ? 132 : 86, padR = 16, padT = 16, padB = 44;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const baseY = H - padB;
+  const totals = values.map(v => v.total || 0);
+  const maxTotal = Math.max(...totals, 1);
+  const n = values.length || 1;
+  const slot = plotW / n;
+  const chartHost = document.getElementById('usage-chart-container');
+  const unitPerPx = W / Math.max(1, (chartHost && chartHost.clientWidth) || W);
+  const barW = Math.min(slot * 0.62, maxBarPx * unitPerPx);
+  const segGap = 2 * unitPerPx;
+  const capR = Math.min(4 * unitPerPx, barW / 2);
+
+  let gridSvg = '';
+  const steps = 4;
+  for (let i = 0; i <= steps; i++) {
+    const val = (maxTotal / steps) * i;
+    const y = baseY - (val / maxTotal) * plotH;
+    gridSvg += `<line class="usage-grid" x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"/>`;
+    gridSvg += `<text class="usage-axis-text" x="${padL - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end">${formatTokens(val)}</text>`;
+  }
+
+  let barsSvg = '';
+  let clipDefs = '';
+  values.forEach((v, idx) => {
+    const cx = padL + slot * idx + slot / 2;
+    const x = cx - barW / 2;
+    let cursor = baseY;
+    const present = segments
+      .map(m => {
+        const cell = v.byLabel.get(m.label);
+        return cell && cell.total > 0 ? { ...cell, color: m.color } : null;
+      })
+      .filter(Boolean);
+    const stackH = (totals[idx] / maxTotal) * plotH;
+    const clipId = `${idPrefix}-bar-clip-${idx}`;
+    if (stackH > 0) {
+      clipDefs += `<clipPath id="${clipId}"><rect x="${x.toFixed(1)}" y="${(baseY - stackH).toFixed(1)}" width="${barW.toFixed(1)}" height="${(stackH + capR).toFixed(1)}" rx="${capR.toFixed(1)}"/></clipPath>`;
+      barsSvg += `<g clip-path="url(#${clipId})">`;
+    }
+    present.forEach((m, segIdx) => {
+      const h = (m.total / maxTotal) * plotH;
+      const y = cursor - h;
+      const segmentColor = m.color || USAGE_OTHER_COLOR;
+      const drawH = segIdx === 0 ? h : Math.max(0, h - segGap);
+      barsSvg += `<rect data-model="${escapeHtml(m.label)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${drawH.toFixed(1)}" style="--seg:${seriesColor(segmentColor)}"/>`;
+      cursor = y;
+    });
+    if (stackH > 0) barsSvg += '</g>';
+      // `usage-hourly-hover` rides on every hover rect of the hourly chart;
+      // `.usage-hover` also gets the pointer cursor from the shared rule.
+      barsSvg += `<rect class="${hoverClass}" data-idx="${idx}" x="${(padL + slot * idx).toFixed(1)}" y="${padT}" width="${slot.toFixed(1)}" height="${plotH}" fill="transparent"/>`;
+    if (idx % labelEvery === 0) {
+      barsSvg += `<text class="usage-axis-text" x="${cx.toFixed(1)}" y="${(baseY + 18).toFixed(1)}" text-anchor="middle">${escapeHtml(xLabels[idx])}</text>`;
+    }
+  });
+
+  // (`highlightIdx` may be null from the hourly panel's "all day" state;
+  // `null >= 0` is true in JS via coercion, so check for a number explicitly.)
+  const hasHighlight = typeof highlightIdx === 'number' && highlightIdx >= 0
+    && highlightIdx < values.length;
+  const highlightSvg = hasHighlight
+    ? `<rect class="usage-selected-col" data-selected-idx="${highlightIdx}" x="${(padL + slot * highlightIdx).toFixed(1)}" y="${padT}" width="${slot.toFixed(1)}" height="${plotH}"/>`
+    : '';
+
+  return `<svg id="${idPrefix}-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;touch-action:pan-y;">
+  <defs>${clipDefs}</defs>
+  ${gridSvg}
+  ${barsSvg}
+  ${highlightSvg}
+  <line class="usage-axis" x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}"/>
+</svg>`;
+}
+
 function renderUsageChart(data) {
   const container = document.getElementById('usage-chart-container');
   const tableContainer = document.getElementById('usage-table-container');
@@ -1583,10 +1966,17 @@ function renderUsageChart(data) {
     container.innerHTML = '<div class="empty-usage">暂无用量数据</div>';
     if (tableContainer) tableContainer.innerHTML = '';
     renderUsageStats(null);
+    if (selectedUsageDate) closeUsageDrilldown(false);
     return;
   }
 
   const days = data.days;
+  // A selected drill-down day survives re-renders / auto-refreshes only while
+  // it is still inside the charted window; otherwise the panel closes with it.
+  // (The outer render is already drawing the daily chart, so no re-render.)
+  if (selectedUsageDate && !days.some(d => d.date === selectedUsageDate)) {
+    closeUsageDrilldown(false);
+  }
   const modelSummary = data.models;
   lastUsageModels = modelSummary;
 
@@ -1619,6 +2009,7 @@ function renderUsageChart(data) {
   renderUsageStats({
     grandTotal, grandCost, costPartial, hasAnyCost,
     dayCount: days.length,
+    isCustomRange: !!usageCustomRange,
     peakDate: peakIdx >= 0 ? days[peakIdx].date : null,
     peakTotal: peakIdx >= 0 ? dailyTotals[peakIdx] : 0,
     modelCount: tableAllModels.length,
@@ -1692,12 +2083,20 @@ function renderUsageChart(data) {
       <span class="usage-legend-share">${Number(m.share_pct || 0).toFixed(1)}%</span>
     </div>`;
   });
+  // Translucent overlay for the drilled-down day; drawn after the hover rects
+  // so it shows through their transparent fill, and pointer-events:none keeps
+  // the hover rects clickable/hoverable on top of it.
+  const selectedIdx = selectedUsageDate ? days.findIndex(d => d.date === selectedUsageDate) : -1;
+  const selectedSvg = selectedIdx >= 0
+    ? `<rect class="usage-selected-col" data-selected-idx="${selectedIdx}" x="${(padL + slot * selectedIdx).toFixed(1)}" y="${padT}" width="${slot.toFixed(1)}" height="${plotH}"/>`
+    : '';
 
   container.innerHTML = `
 <svg id="usage-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;touch-action:pan-y;">
   <defs>${clipDefs}</defs>
   ${gridSvg}
   ${barsSvg}
+  ${selectedSvg}
   <line class="usage-axis" x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}"/>
 </svg>
 <div class="usage-legend">${legendHtml}</div>
@@ -1725,7 +2124,12 @@ function renderUsageChart(data) {
     const totalHtml = dayTotal > 0
       ? `<span class="usage-tooltip-total">总计 ${formatTokens(dayTotal)}</span>`
       : '';
-    tooltip.innerHTML = `<div class="usage-tooltip-date"><span>${formatUsageDate(day.date)}</span>${totalHtml}</div>${body}`;
+    // Affordance for the hourly drill-down: event-backed days open the panel;
+    // legacy-only days explain why they cannot instead of dead-clicking.
+    let hint = '';
+    if (day.has_events) hint = '<div class="usage-tooltip-hint">点击查看小时明细</div>';
+    else if (dayTotal > 0) hint = '<div class="usage-tooltip-hint">旧版日汇总 · 无小时明细</div>';
+    tooltip.innerHTML = `<div class="usage-tooltip-date"><span>${formatUsageDate(day.date)}</span>${totalHtml}</div>${body}${hint}`;
     const cr = container.getBoundingClientRect();
     let left = clientX - cr.left;
     // Clamp tooltip within container horizontally on narrow screens
@@ -1756,13 +2160,21 @@ function renderUsageChart(data) {
       showUsageTooltipForDay(Number(rect.getAttribute('data-idx')), e.clientX, e.clientY);
     });
     rect.addEventListener('mouseleave', hideUsageTooltip);
+    rect.addEventListener('click', () => {
+      selectUsageDay(days[Number(rect.getAttribute('data-idx'))].date);
+    });
   });
 
-  // Touch support for mobile
+  // Touch support for mobile: drag scrubs the tooltip; a tap (no drag) selects
+  // the day for the hourly drill-down.
+  let touchStartIdx = -1;
+  let touchDragged = false;
   svgEl.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
     const idx = clientXToDayIdx(t.clientX);
+    touchStartIdx = idx;
+    touchDragged = false;
     if (idx >= 0) {
       e.preventDefault();
       showUsageTooltipForDay(idx, t.clientX, t.clientY);
@@ -1774,13 +2186,25 @@ function renderUsageChart(data) {
     const idx = clientXToDayIdx(t.clientX);
     if (idx >= 0) {
       e.preventDefault();
+      if (idx !== touchStartIdx) touchDragged = true;
       showUsageTooltipForDay(idx, t.clientX, t.clientY);
     } else {
       hideUsageTooltip();
     }
   }, { passive: false });
-  svgEl.addEventListener('touchend', hideUsageTooltip);
-  svgEl.addEventListener('touchcancel', hideUsageTooltip);
+  svgEl.addEventListener('touchend', () => {
+    hideUsageTooltip();
+    if (!touchDragged && touchStartIdx >= 0 && touchStartIdx < days.length) {
+      selectUsageDay(days[touchStartIdx].date);
+    }
+    touchStartIdx = -1;
+    touchDragged = false;
+  });
+  svgEl.addEventListener('touchcancel', () => {
+    hideUsageTooltip();
+    touchStartIdx = -1;
+    touchDragged = false;
+  });
 
   renderUsageTable();
   const hovered = document.querySelector('.usage-legend-item:hover, .usage-table tbody tr:hover');
@@ -1829,7 +2253,7 @@ function renderUsageStats(s) {
     ? '<sup title="部分原始模型缺少价格数据，此为已知价格部分的合计">*</sup>'
     : '';
   el.innerHTML = [
-    statCell('总用量', formatTokens(s.grandTotal), `近 ${s.dayCount} 天 · Token`),
+    statCell('总用量', formatTokens(s.grandTotal), `${s.isCustomRange ? '共' : '近'} ${s.dayCount} 天 · Token`),
     statCell('等额价值',
       s.hasAnyCost ? `${formatUsd(s.grandCost)}${partialMark}` : '—',
       s.hasAnyCost ? (s.costPartial ? '部分模型缺少价格' : '按模型价格估算') : '暂无价格数据'),
@@ -1945,8 +2369,562 @@ function renderUsageTable() {
   }
 }
 
+// ---------- Hourly drill-down (click a day) + per-message event list ----------
+
+const USAGE_EVENTS_PAGE_SIZE = 50;
+const USAGE_WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+let selectedUsageDate = null;   // 'YYYY-MM-DD' or null
+let selectedUsageHour = null;   // 0..23 or null (all day)
+let usageHourlyToken = 0;       // stale-response guard for the hourly fetch
+let usageEventsToken = 0;       // stale-response guard for the events fetch
+let usageHourlyController = null;
+let usageEventsController = null;
+let usageHourlyState = null;    // last /api/usage/hourly payload for selectedUsageDate
+let usageHourlyLoading = false;
+let usageHourlyError = '';
+let lastUsageHourlyModel = null; // derived chart model, used by the hourly tooltip
+let usageEventsItems = null;    // array of UsageEventItem for the current page
+let usageEventsTotal = 0;
+let usageEventsLoading = false;
+let usageEventsError = '';
+let usageEventsPage = 0;        // 0-based page index (page size fixed at 50)
+
+function usageWeekdayLabel(dateStr) {
+  const parts = String(dateStr || '').split('-');
+  if (parts.length !== 3) return '';
+  const [y, m, d] = parts.map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (isNaN(dt.getTime())) return '';
+  return USAGE_WEEKDAY_LABELS[dt.getUTCDay()] || '';
+}
+
+function usageHourTitle(hour) {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
+// Pagination math for the event list: fixed 50 rows per page. Returns 1-based
+// `start`/`end` for display ("第 a-b 条，共 total 条") and disabled-state flags.
+function usageEventsPageBounds(total, page) {
+  const pageSize = USAGE_EVENTS_PAGE_SIZE;
+  const safeTotal = Math.max(0, Number(total) || 0);
+  const totalPages = Math.max(1, Math.ceil(safeTotal / pageSize));
+  const current = Math.min(Math.max(0, Number(page) || 0), totalPages - 1);
+  const start = safeTotal === 0 ? 0 : current * pageSize + 1;
+  const end = Math.min((current + 1) * pageSize, safeTotal);
+  return {
+    pageSize, total: safeTotal, totalPages, page: current, start, end,
+    hasPrev: current > 0,
+    hasNext: current < totalPages - 1,
+  };
+}
+
+// HH:MM:SS from the event's UTC+8 ISO `time`; ts_ms === 0 means "no clock
+// time" and renders as an em dash.
+function usageEventTimeLabel(ev) {
+  if (!ev || !ev.ts_ms) return '—';
+  const match = /T(\d{2}:\d{2}:\d{2})/.exec(String(ev.time || ''));
+  return match ? match[1] : '—';
+}
+
+function usageEventSourceLabel(sourceId) {
+  const sources = (lastUsageData && Array.isArray(lastUsageData.sources)) ? lastUsageData.sources : [];
+  const src = sources.find(s => s.source_id === sourceId);
+  return (src && src.label) ? src.label : sourceId;
+}
+
+// Escapes every dynamic string; formatUsd's "<$0.01" is escaped too so its
+// angle bracket never reaches the DOM as markup.
+function renderUsageEventRows(events) {
+  return (events || []).map(ev => `<tr>
+      <td class="col-left usage-event-time">${escapeHtml(usageEventTimeLabel(ev))}</td>
+      <td class="col-left usage-event-device" title="${escapeHtml(ev.source_id || '')}">${escapeHtml(usageEventSourceLabel(ev.source_id))}</td>
+      <td class="col-left usage-event-client">${escapeHtml(ev.client || '—')}</td>
+      <td class="col-left col-event-model" title="${escapeHtml(ev.model_id || '')}">${escapeHtml(ev.label || ev.model_id || '')}</td>
+      <td class="num">${escapeHtml(formatTokens(ev.input_tokens || 0))}</td>
+      <td class="num">${escapeHtml(formatTokens(ev.output_tokens || 0))}</td>
+      <td class="num">${escapeHtml(formatTokens(ev.cache_read_tokens || 0))}</td>
+      <td class="num">${escapeHtml(formatTokens(ev.cache_write_tokens || 0))}</td>
+      <td class="num">${escapeHtml(formatTokens(ev.reasoning_tokens || 0))}</td>
+      <td class="num col-total">${escapeHtml(formatTokens(ev.total || 0))}</td>
+      <td class="num">${ev.message_count === null || ev.message_count === undefined ? '—' : escapeHtml(String(ev.message_count))}</td>
+      <td class="num">${escapeHtml(formatUsd(ev.cost_usd))}</td>
+    </tr>`).join('');
+}
+
+function resetUsageEventsState() {
+  usageEventsItems = null;
+  usageEventsTotal = 0;
+  usageEventsLoading = false;
+  usageEventsError = '';
+  usageEventsPage = 0;
+}
+
+function renderUsageEvents() {
+  const section = document.getElementById('usage-events-section');
+  if (!section) return;
+  if (selectedUsageDate === null) { section.innerHTML = ''; return; }
+  // Legacy-only days (or nothing loaded yet): the hourly message stands alone.
+  if (!usageHourlyState || !usageHourlyState.has_events) { section.innerHTML = ''; return; }
+
+  const hourChip = selectedUsageHour !== null
+    ? `<button type="button" class="usage-hour-chip" title="清除时段筛选，显示全天">${usageHourTitle(selectedUsageHour)} 时段 · 显示全天</button>`
+    : '';
+  const headHtml = `<div class="usage-table-head usage-events-head">
+      <div class="usage-events-head-main">
+        <div class="panel-title">逐条记录</div>
+        ${hourChip}
+      </div>
+      <div class="panel-note">按时间排序 · 点击小时柱可筛选时段</div>
+    </div>`;
+
+  if (usageEventsLoading) {
+    section.innerHTML = `<div class="usage-table-wrap">${headHtml}<div class="usage-table-empty">加载中...</div></div>`;
+    return;
+  }
+  if (usageEventsError) {
+    section.innerHTML = `<div class="usage-table-wrap">${headHtml}<div class="usage-table-empty">加载失败：${escapeHtml(usageEventsError)}</div></div>`;
+    return;
+  }
+  const events = Array.isArray(usageEventsItems) ? usageEventsItems : [];
+  if (events.length === 0) {
+    section.innerHTML = `<div class="usage-table-wrap">${headHtml}<div class="usage-table-empty">该时段没有逐条记录</div></div>`;
+    return;
+  }
+
+  const bounds = usageEventsPageBounds(usageEventsTotal, usageEventsPage);
+  const paginationHtml = `<div class="usage-pagination">
+  <span class="usage-pagination-info">第 ${bounds.start}-${bounds.end} 条，共 ${bounds.total} 条</span>
+  <span class="usage-pagination-pages">
+    <button type="button" class="usage-page-btn usage-events-page-btn" data-events-page="prev" ${bounds.hasPrev ? '' : 'disabled'}>上一页</button>
+    <span class="usage-events-page-num">${bounds.page + 1} / ${bounds.totalPages}</span>
+    <button type="button" class="usage-page-btn usage-events-page-btn" data-events-page="next" ${bounds.hasNext ? '' : 'disabled'}>下一页</button>
+  </span>
+</div>`;
+  section.innerHTML = `<div class="usage-table-wrap">
+  ${headHtml}
+  <div class="usage-table-scroll"><table class="usage-table usage-events-table">
+    <thead>
+      <tr>
+        <th class="col-left">时间</th>
+        <th class="col-left">设备</th>
+        <th class="col-left">客户端</th>
+        <th class="col-left">模型</th>
+        <th class="num">输入</th>
+        <th class="num">输出</th>
+        <th class="num">缓存读</th>
+        <th class="num">缓存写</th>
+        <th class="num">推理</th>
+        <th class="num">总计</th>
+        <th class="num">消息数</th>
+        <th class="num">价值</th>
+      </tr>
+    </thead>
+    <tbody>${renderUsageEventRows(events)}</tbody>
+  </table></div>
+</div>${paginationHtml}`;
+}
+
+// Maps the hourly payload onto the daily chart's palette: labels present in
+// lastUsageModels keep their color; anything else collapses into 其他, same as
+// the daily server-side rollup. Without daily data in memory, rank the hourly
+// labels with the same top-8 + 其他 rule.
+function buildUsageHourlyChartModel(data) {
+  const hours = Array.isArray(data && data.hours) ? data.hours : [];
+  let palette = lastUsageModels.map(m => ({ label: m.label, color: m.color }));
+  if (palette.length === 0) {
+    const grand = new Map();
+    hours.forEach(h => (h.models || []).forEach(m => {
+      grand.set(m.label, (grand.get(m.label) || 0) + (m.total || 0));
+    }));
+    const ranked = [...grand.entries()].sort((a, b) => b[1] - a[1]);
+    palette = ranked.slice(0, USAGE_COLORS.length).map(([label], i) => ({ label, color: USAGE_COLORS[i] }));
+    if (ranked.length > USAGE_COLORS.length) {
+      palette.push({ label: USAGE_OTHER_LABEL, color: USAGE_OTHER_COLOR });
+    }
+  }
+  const colorByLabel = {};
+  palette.forEach(s => { colorByLabel[s.label] = s.color; });
+  const known = new Set(palette.map(s => s.label));
+  const byHour = new Map();
+  hours.forEach(h => byHour.set(Number(h.hour), h));
+
+  let needsOther = false;
+  const columns = [];
+  for (let hour = 0; hour < 24; hour++) {
+    const raw = byHour.get(hour);
+    const byLabel = new Map();
+    ((raw && raw.models) || []).forEach(m => {
+      const group = known.has(m.label) ? m.label : USAGE_OTHER_LABEL;
+      if (group === USAGE_OTHER_LABEL && !known.has(USAGE_OTHER_LABEL)) needsOther = true;
+      const cell = byLabel.get(group) || {
+        label: group,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+        cache_write_tokens: 0, reasoning_tokens: 0, total: 0,
+      };
+      cell.input_tokens += m.input_tokens || 0;
+      cell.output_tokens += m.output_tokens || 0;
+      cell.cache_read_tokens += m.cache_read_tokens || 0;
+      cell.cache_write_tokens += m.cache_write_tokens || 0;
+      cell.reasoning_tokens += m.reasoning_tokens || 0;
+      cell.total += m.total || 0;
+      byLabel.set(group, cell);
+    });
+    const models = [...byLabel.values()]
+      .map(cell => ({ ...cell, color: colorByLabel[cell.label] || USAGE_OTHER_COLOR }))
+      .sort((a, b) => (b.total - a.total) || a.label.localeCompare(b.label));
+    const total = models.reduce((s, m) => s + m.total, 0);
+    columns.push({ hour, total, models, byLabel });
+  }
+  if (needsOther) {
+    palette = palette.concat([{ label: USAGE_OTHER_LABEL, color: USAGE_OTHER_COLOR }]);
+  }
+  return { segments: palette, columns, colorByLabel };
+}
+
+function buildUsageHourlySummary(model, date) {
+  const hourlySum = model.columns.reduce((s, c) => s + (c.total || 0), 0);
+  let html = `小时合计 ${formatTokens(hourlySum)}`;
+  const day = (lastUsageData && Array.isArray(lastUsageData.days))
+    ? lastUsageData.days.find(d => d.date === date)
+    : null;
+  const dayTotal = day
+    ? (day.models || []).reduce((s, m) => s + (m.total || 0), 0)
+    : 0;
+  // A lower hourly sum means some included sources only sent legacy daily
+  // aggregates for this day; spell out where the difference lives.
+  if (dayTotal > hourlySum) {
+    html += ` · 当日总计 ${formatTokens(dayTotal)} · 差额 ${formatTokens(dayTotal - hourlySum)} 来自仅有日汇总的设备（无小时明细）`;
+  }
+  return html;
+}
+
+function hideUsageHourlyTooltip() {
+  const tooltip = document.getElementById('usage-hourly-tooltip');
+  if (tooltip) tooltip.style.display = 'none';
+}
+
+function showUsageHourlyTooltip(hourIdx, clientX, clientY) {
+  const container = document.getElementById('usage-hourly-chart-container');
+  const tooltip = document.getElementById('usage-hourly-tooltip');
+  if (!container || !tooltip || !lastUsageHourlyModel) return;
+  const col = lastUsageHourlyModel.columns[hourIdx];
+  if (!col) { hideUsageHourlyTooltip(); return; }
+  const colorByLabel = lastUsageHourlyModel.colorByLabel || {};
+  const rows = col.models
+    .filter(m => m.total > 0)
+    // Same preference as the daily chart: the hourly SVG's own model (already
+    // collapsed to 其他 when outside the daily top colours) carries the color.
+    .map(m => `<div class="usage-tooltip-row">
+        <span class="usage-tooltip-model"><span class="history-dot" style="background:${seriesColor(colorByLabel[m.label] || USAGE_OTHER_COLOR)}"></span><span>${escapeHtml(m.label)}</span></span>
+        <span class="usage-tooltip-tokens">输入 ${formatTokens(m.input_tokens)} · 输出 ${formatTokens(m.output_tokens)} · 缓存读 ${formatTokens(m.cache_read_tokens || 0)} · 缓存写 ${formatTokens(m.cache_write_tokens || 0)} · 推理 ${formatTokens(m.reasoning_tokens || 0)} · 共 ${formatTokens(m.total)}</span>
+      </div>`).join('');
+  const body = rows || '<div class="usage-tooltip-row"><span class="usage-tooltip-tokens">无用量</span></div>';
+  const totalHtml = col.total > 0
+    ? `<span class="usage-tooltip-total">总计 ${formatTokens(col.total)}</span>`
+    : '';
+  tooltip.innerHTML = `<div class="usage-tooltip-date"><span>${usageHourTitle(hourIdx)}</span>${totalHtml}</div>${body}`;
+  const cr = container.getBoundingClientRect();
+  let left = clientX - cr.left;
+  const tooltipWidth = tooltip.offsetWidth || 260;
+  left = Math.max(8, Math.min(left, cr.width - tooltipWidth / 2 - 8));
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${clientY - cr.top}px`;
+  tooltip.style.display = 'block';
+}
+
+function openUsagePanelShell() {
+  const panel = document.getElementById('usage-hourly-panel');
+  if (!panel || selectedUsageDate === null) return;
+  panel.hidden = false;
+  const weekday = usageWeekdayLabel(selectedUsageDate);
+  const weekdayHtml = weekday ? ` <span class="usage-hourly-weekday">${weekday}</span>` : '';
+  panel.innerHTML = `
+<div class="panel-head usage-hourly-head">
+  <div class="panel-title">${escapeHtml(selectedUsageDate)}${weekdayHtml} · 每小时用量</div>
+  <button type="button" class="usage-hourly-close" aria-label="收起小时明细">收起</button>
+</div>
+<div class="usage-hourly-chart-container" id="usage-hourly-chart-container"></div>
+<div class="usage-events-section" id="usage-events-section"></div>`;
+}
+
+function renderUsageHourlyChart() {
+  const panel = document.getElementById('usage-hourly-panel');
+  if (selectedUsageDate === null) {
+    if (panel) { panel.hidden = true; panel.innerHTML = ''; }
+    lastUsageHourlyModel = null;
+    return;
+  }
+  let chartBox = document.getElementById('usage-hourly-chart-container');
+  if (!chartBox || !panel || panel.hidden) {
+    openUsagePanelShell();
+    chartBox = document.getElementById('usage-hourly-chart-container');
+    if (!chartBox) return;
+  } else {
+    panel.hidden = false;
+  }
+  hideUsageHourlyTooltip();
+  if (usageHourlyError) {
+    lastUsageHourlyModel = null;
+    chartBox.innerHTML = `<div class="usage-hourly-empty">加载失败：${escapeHtml(usageHourlyError)}</div>`;
+    return;
+  }
+  const data = usageHourlyState;
+  if (!data) {
+    lastUsageHourlyModel = null;
+    chartBox.innerHTML = '<div class="usage-hourly-empty">加载中...</div>';
+    return;
+  }
+  if (!data.has_events) {
+    lastUsageHourlyModel = null;
+    chartBox.innerHTML = '<div class="usage-hourly-empty">该日期只有旧版按日汇总数据，没有逐条事件，无法查看小时明细。</div>';
+    return;
+  }
+  const model = buildUsageHourlyChartModel(data);
+  lastUsageHourlyModel = model;
+  const labelEvery = window.innerWidth < 640 ? 3 : 2;
+  const xLabels = model.columns.map(c => String(c.hour).padStart(2, '0'));
+  const svgHtml = buildUsageStackedChartSvg({
+    idPrefix: 'usage-hourly',
+    values: model.columns,
+    segments: model.segments,
+    xLabels,
+    maxBarPx: 24,
+    labelEvery,
+    hoverClass: 'usage-hover usage-hourly-hover',
+    highlightIdx: selectedUsageHour,
+  });
+  const summaryHtml = buildUsageHourlySummary(model, selectedUsageDate);
+  chartBox.innerHTML = `${svgHtml}
+<div class="usage-tooltip" id="usage-hourly-tooltip"></div>
+<div class="usage-hourly-summary" id="usage-hourly-summary">${summaryHtml}</div>`;
+  // The hourly SVG was just replaced; keep an active legend/table focus lit.
+  const hourlySvgEl = document.getElementById('usage-hourly-svg');
+  if (hourlySvgEl && activeUsageModel !== null) {
+    hourlySvgEl.classList.toggle('has-active', true);
+    hourlySvgEl.querySelectorAll('[data-model]').forEach(el => {
+      el.classList.toggle('is-active', el.getAttribute('data-model') === activeUsageModel);
+    });
+  }
+}
+
+async function fetchUsageEvents() {
+  if (selectedUsageDate === null) return;
+  const date = selectedUsageDate;
+  const hour = selectedUsageHour;
+  const token = ++usageEventsToken;
+  if (usageEventsController) { try { usageEventsController.abort(); } catch (e) {} }
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  usageEventsController = controller;
+  usageEventsLoading = true;
+  usageEventsError = '';
+  renderUsageEvents();
+  const params = new URLSearchParams({
+    date,
+    limit: String(USAGE_EVENTS_PAGE_SIZE),
+    offset: String(usageEventsPage * USAGE_EVENTS_PAGE_SIZE),
+  });
+  if (hour !== null) params.set('hour', String(hour));
+  [...excludedUsageSources].sort().forEach(id => params.append('exclude_source_id', id));
+  try {
+    const resp = await fetch(`/api/usage/events?${params.toString()}`, {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (token !== usageEventsToken || selectedUsageDate !== date || selectedUsageHour !== hour) return;
+    usageEventsLoading = false;
+    usageEventsTotal = Number(data.total || 0);
+    usageEventsItems = Array.isArray(data.events) ? data.events : [];
+    const bounds = usageEventsPageBounds(usageEventsTotal, usageEventsPage);
+    if (usageEventsPage > bounds.page) {
+      // The list shrank under us; step back to the last real page.
+      usageEventsPage = bounds.page;
+      fetchUsageEvents();
+      return;
+    }
+    renderUsageEvents();
+  } catch (e) {
+    if (token !== usageEventsToken || selectedUsageDate !== date || selectedUsageHour !== hour) return;
+    if (e && e.name === 'AbortError') return;
+    usageEventsLoading = false;
+    usageEventsError = (e && e.message) || String(e);
+    renderUsageEvents();
+  }
+}
+
+async function refreshUsageDrilldown() {
+  if (selectedUsageDate === null) return;
+  const date = selectedUsageDate;
+  const token = ++usageHourlyToken;
+  if (usageHourlyController) { try { usageHourlyController.abort(); } catch (e) {} }
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  usageHourlyController = controller;
+  usageHourlyLoading = true;
+  usageHourlyError = '';
+  renderUsageHourlyChart();
+  const params = new URLSearchParams({ date });
+  [...excludedUsageSources].sort().forEach(id => params.append('exclude_source_id', id));
+  try {
+    const resp = await fetch(`/api/usage/hourly?${params.toString()}`, {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (token !== usageHourlyToken || selectedUsageDate !== date) return;
+    usageHourlyLoading = false;
+    usageHourlyState = data;
+    renderUsageHourlyChart();
+    if (data && data.has_events) {
+      fetchUsageEvents();
+    } else {
+      // Legacy-only day: no hourly detail and no per-message rows.
+      usageEventsToken++;
+      if (usageEventsController) { try { usageEventsController.abort(); } catch (e) {} usageEventsController = null; }
+      resetUsageEventsState();
+      renderUsageEvents();
+    }
+  } catch (e) {
+    if (token !== usageHourlyToken || selectedUsageDate !== date) return;
+    if (e && e.name === 'AbortError') return;
+    usageHourlyLoading = false;
+    usageHourlyError = (e && e.message) || String(e);
+    renderUsageHourlyChart();
+  }
+}
+
+function selectUsageDay(date) {
+  if (!date) return;
+  if (selectedUsageDate === date) { closeUsageDrilldown(); return; }
+  selectedUsageDate = date;
+  selectedUsageHour = null;
+  usageHourlyState = null;
+  usageHourlyError = '';
+  usageHourlyLoading = false;
+  resetUsageEventsState();
+  if (lastUsageData) renderUsageChart(lastUsageData);
+  openUsagePanelShell();
+  refreshUsageDrilldown();
+  scheduleAutoRefresh();
+}
+
+function selectUsageHour(hour) {
+  if (selectedUsageDate === null) return;
+  selectedUsageHour = hour === null || hour === selectedUsageHour ? null : hour;
+  usageEventsPage = 0;
+  renderUsageHourlyChart();
+  if (usageHourlyState && usageHourlyState.has_events) fetchUsageEvents();
+  else renderUsageEvents();
+}
+
+function closeUsageDrilldown(rerenderDaily) {
+  const hadSelection = selectedUsageDate !== null;
+  selectedUsageDate = null;
+  selectedUsageHour = null;
+  usageHourlyToken++;
+  usageEventsToken++;
+  if (usageHourlyController) { try { usageHourlyController.abort(); } catch (e) {} usageHourlyController = null; }
+  if (usageEventsController) { try { usageEventsController.abort(); } catch (e) {} usageEventsController = null; }
+  usageHourlyState = null;
+  usageHourlyError = '';
+  usageHourlyLoading = false;
+  lastUsageHourlyModel = null;
+  resetUsageEventsState();
+  const panel = document.getElementById('usage-hourly-panel');
+  if (panel) { panel.hidden = true; panel.innerHTML = ''; }
+  if (hadSelection && rerenderDaily !== false && lastUsageData) renderUsageChart(lastUsageData);
+}
+
+// Nearest hour 0..23 for a touch clientX over the hourly SVG (same plot
+// padding as buildUsageStackedChartSvg).
+function usageHourIdxFromClientX(svgEl, clientX) {
+  if (!svgEl || !svgEl.getBoundingClientRect) return -1;
+  const rect = svgEl.getBoundingClientRect();
+  if (!rect || !rect.width) return -1;
+  const W = 1000;
+  const padL = window.innerWidth < 640 ? 132 : 86, padR = 16;
+  const mx = ((clientX - rect.left) / rect.width) * W;
+  if (mx < padL || mx > W - padR) return -1;
+  const idx = Math.floor((mx - padL) / ((W - padL - padR) / 24));
+  return Math.max(0, Math.min(23, idx));
+}
+
+// All hourly-panel interactions are delegated once on the persistent panel
+// container, so 30 s refreshes and re-renders never accumulate listeners.
+const usageHourlyPanelEl = document.getElementById('usage-hourly-panel');
+if (usageHourlyPanelEl) {
+  usageHourlyPanelEl.addEventListener('click', (e) => {
+    const target = e.target;
+    if (!target || !target.closest) return;
+    if (target.closest('.usage-hourly-close')) { closeUsageDrilldown(); return; }
+    if (target.closest('.usage-hour-chip')) { selectUsageHour(null); return; }
+    const hourRect = target.closest('.usage-hourly-hover');
+    if (hourRect) {
+      const idx = Number(hourRect.getAttribute('data-idx'));
+      if (Number.isFinite(idx)) selectUsageHour(idx);
+      return;
+    }
+    const pageBtn = target.closest('.usage-events-page-btn');
+    if (pageBtn) {
+      if (pageBtn.disabled) return;
+      const dir = pageBtn.getAttribute('data-events-page');
+      const bounds = usageEventsPageBounds(usageEventsTotal, usageEventsPage);
+      if (dir === 'prev' && bounds.hasPrev) usageEventsPage = bounds.page - 1;
+      else if (dir === 'next' && bounds.hasNext) usageEventsPage = bounds.page + 1;
+      else return;
+      fetchUsageEvents();
+    }
+  });
+  usageHourlyPanelEl.addEventListener('mousemove', (e) => {
+    const target = e.target;
+    if (!target || !target.closest) return;
+    const rect = target.closest('.usage-hourly-hover');
+    if (!rect) return;
+    showUsageHourlyTooltip(Number(rect.getAttribute('data-idx')), e.clientX, e.clientY);
+  });
+  usageHourlyPanelEl.addEventListener('mouseleave', hideUsageHourlyTooltip);
+
+  // Touch: drag scrubs the hourly tooltip, a tap on an hour selects it.
+  let hourlyTouchIdx = -1;
+  let hourlyTouchDragged = false;
+  usageHourlyPanelEl.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length !== 1) return;
+    const target = e.target;
+    const svgEl = target && target.closest ? target.closest('#usage-hourly-svg') : null;
+    if (!svgEl) { hourlyTouchIdx = -1; return; }
+    const idx = usageHourIdxFromClientX(svgEl, e.touches[0].clientX);
+    hourlyTouchIdx = idx;
+    hourlyTouchDragged = false;
+    if (idx >= 0) showUsageHourlyTooltip(idx, e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: true });
+  usageHourlyPanelEl.addEventListener('touchmove', (e) => {
+    if (!e.touches || e.touches.length !== 1 || hourlyTouchIdx < 0) return;
+    const target = e.target;
+    const svgEl = target && target.closest ? target.closest('#usage-hourly-svg') : null;
+    if (!svgEl) return;
+    const idx = usageHourIdxFromClientX(svgEl, e.touches[0].clientX);
+    if (idx >= 0) {
+      if (idx !== hourlyTouchIdx) hourlyTouchDragged = true;
+      showUsageHourlyTooltip(idx, e.touches[0].clientX, e.touches[0].clientY);
+    }
+  }, { passive: true });
+  usageHourlyPanelEl.addEventListener('touchend', () => {
+    hideUsageHourlyTooltip();
+    if (!hourlyTouchDragged && hourlyTouchIdx >= 0) selectUsageHour(hourlyTouchIdx);
+    hourlyTouchIdx = -1;
+    hourlyTouchDragged = false;
+  });
+  usageHourlyPanelEl.addEventListener('touchcancel', () => {
+    hideUsageHourlyTooltip();
+    hourlyTouchIdx = -1;
+    hourlyTouchDragged = false;
+  });
+}
+
 async function refreshUsageChart() {
-  const params = new URLSearchParams({ days: usageRange });
+  const params = usageRangeParams();
   [...excludedUsageSources].sort().forEach(id => params.append('exclude_source_id', id));
   const query = params.toString();
   if (usageRequest?.query === query) return;
@@ -1968,6 +2946,8 @@ async function refreshUsageChart() {
     renderUsageSourceFilters(data.sources);
     renderUsageChart(data);
     lastUsageQuery = query;
+    // Keep an open drill-down fresh on manual + 30 s refreshes.
+    if (selectedUsageDate !== null && !signal.aborted) refreshUsageDrilldown();
     document.getElementById('loading').style.display = 'none';
     const status = await statusPromise;
     if (activeTab === 'usage' && !signal.aborted) {

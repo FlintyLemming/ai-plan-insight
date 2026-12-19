@@ -230,6 +230,10 @@ class UsageDayModel(BaseModel):
 class UsageDay(BaseModel):
     date: str
     models: list[UsageDayModel]
+    # True when this day has per-message `usage_event` rows for the included
+    # sources (enables hourly drill-down / event list); legacy-only days are false.
+    has_events: bool = False
+    event_count: int = 0
 
 
 class UsageModelSummary(BaseModel):

@@ -684,6 +684,7 @@ def build_timeseries_response(
     price_of=None,
     *,
     end_date: date | None = None,
+    event_counts: dict[str, int] | None = None,
 ) -> UsageTimeseriesResponse:
     """Turn alias-resolved store rows into the chart payload.
 
@@ -694,7 +695,12 @@ def build_timeseries_response(
     `price_of`, when given, maps a raw model id to a `pricing.ModelPrice`;
     each raw id's OWN tokens are priced at its own rate and summed per
     canonical label (the alias display name itself has no price).
+
+    `event_counts`, when given, maps date -> number of `usage_event` rows for
+    the same window/source filter; days not in it (legacy-only, empty fill)
+    report `has_events=False, event_count=0`.
     """
+    event_counts = event_counts or {}
     grand: dict[str, int] = {}
     grand_in: dict[str, int] = {}
     grand_out: dict[str, int] = {}
@@ -772,8 +778,11 @@ def build_timeseries_response(
             slot["reasoning_tokens"] += r.reasoning_tokens
             slot["total"] += r.total
             slot["raw_ids"].update(r.raw_ids)
+        ev_count = int(event_counts.get(d, 0) or 0)
         days_out.append({
             "date": d,
+            "has_events": ev_count > 0,
+            "event_count": ev_count,
             "models": [
                 {
                     "label": rl,
@@ -898,6 +907,12 @@ async def usage_timeseries(
             sources = usage_store.list_timeseries_sources(
                 conn, range_days, end_date=end_date
             )
+            event_counts = usage_store.count_events_by_date(
+                conn,
+                range_days,
+                exclude_source_ids=exclude_source_id or (),
+                end_date=end_date,
+            )
     except Exception as e:
         logger.error("usage timeseries failed: %s", e)
         return UsageTimeseriesResponse(
@@ -914,7 +929,9 @@ async def usage_timeseries(
         # an admin-page save takes effect on the next refresh.
         overrides = pricing.overrides_from_config(cfg.model_prices) if cfg else {}
         price_of = pricing.with_overrides(_pricing_service.price_for, overrides)
-    response = build_timeseries_response(rows, range_days, price_of, end_date=end_date)
+    response = build_timeseries_response(
+        rows, range_days, price_of, end_date=end_date, event_counts=event_counts
+    )
     response.sources = [
         UsageTimeseriesSource(source_id=source_id, label=label)
         for source_id, label in sources
@@ -923,14 +940,22 @@ async def usage_timeseries(
 
 
 @app.get("/api/usage/hourly", response_model=UsageHourlyResponse)
-async def usage_hourly(date_: Annotated[str, Query(alias="date")], source_id: str | None = None):
+async def usage_hourly(
+    date_: Annotated[str, Query(alias="date")],
+    source_id: str | None = None,
+    exclude_source_id: Annotated[list[str] | None, Query()] = None,
+):
     day = _parse_date_param(date_)
     cfg = _config_service.get().config if _config_service is not None else None
     alias_lookup = cfg.alias_lookup if cfg is not None else {}
     try:
         with closing(_usage_conn()) as conn:
             payload = usage_store.query_hourly(
-                conn, day, alias_lookup, source_id=source_id or None
+                conn,
+                day,
+                alias_lookup,
+                source_id=source_id or None,
+                exclude_source_ids=exclude_source_id or (),
             )
     except Exception as e:
         logger.error("usage hourly failed: %s", e)
@@ -943,6 +968,8 @@ async def usage_events(
     date_: Annotated[str, Query(alias="date")],
     source_id: str | None = None,
     model_id: str | None = None,
+    exclude_source_id: Annotated[list[str] | None, Query()] = None,
+    hour: Annotated[int | None, Query(ge=0, le=23)] = None,
     limit: int = 200,
     offset: int = 0,
 ):
@@ -957,6 +984,8 @@ async def usage_events(
                 alias_lookup,
                 source_id=source_id or None,
                 model_id=model_id or None,
+                exclude_source_ids=exclude_source_id or (),
+                hour=hour,
                 limit=limit,
                 offset=offset,
             )
