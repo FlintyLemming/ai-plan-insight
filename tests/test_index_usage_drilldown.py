@@ -168,8 +168,8 @@ def make_daily_fixture():
             },
         ],
         "models": [
-            {"label": "gpt-6.2-sol", "color": "#d25792", "grand_total": 3_000_000, "share_pct": 66.7},
-            {"label": "其他", "color": "#8a877c", "grand_total": 1_500_000, "share_pct": 33.3},
+            {"label": "gpt-6.2-sol", "color": "#008300", "grand_total": 3_000_000, "share_pct": 66.7},
+            {"label": "其他", "color": "#a09c92", "grand_total": 1_500_000, "share_pct": 33.3},
         ],
         "all_models": [],
         "sources": [
@@ -530,15 +530,15 @@ def test_hourly_panel_renders_chart_summary_and_other_rollup():
     assert ">00</text>" in chart and ">02</text>" in chart
     # same model colors as the daily chart; unknown hourly labels collapse to 其他
     assert r["model"]["segments"] == [
-        {"label": "gpt-6.2-sol", "color": "#d25792"},
-        {"label": "其他", "color": "#8a877c"},
+        {"label": "gpt-6.2-sol", "color": "#008300"},
+        {"label": "其他", "color": "#a09c92"},
     ]
     assert [m["label"] for m in r["model"]["col9"]] == ["gpt-6.2-sol", "其他"]
     assert {m["label"] for m in r["model"]["col9"]} == {"gpt-6.2-sol", "其他"}
     # hourly bars carry data-model and the series token; 其他 merges into one band
     assert 'data-model="gpt-6.2-sol"' in chart
     assert 'data-model="其他"' in chart
-    assert 'style="--seg:var(--series-6)"' in chart  # #d25792 -> series-6
+    assert 'style="--seg:var(--series-6)"' in chart  # #008300 -> series-6
     assert 'style="--seg:var(--series-other)"' in chart
     # no hourly column-selection overlay remains after removing hour filtering
     assert "usage-selected-col" not in chart
@@ -719,14 +719,14 @@ def make_scoped_fixture():
     fixture = make_daily_fixture()
     fixture["all_models"] = [
         {
-            "label": "range-only-model", "color": "#64871e",
+            "label": "range-only-model", "color": "#6250d6",
             "input_tokens": 9_000_000, "output_tokens": 0,
             "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0,
             "grand_total": 9_000_000, "share_pct": 75.0,
             "cost_usd": 12.34, "cost_partial": False,
         },
         {
-            "label": "gpt-6.2-sol", "color": "#d25792",
+            "label": "gpt-6.2-sol", "color": "#008300",
             "input_tokens": 3_000_000, "output_tokens": 0,
             "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0,
             "grand_total": 3_000_000, "share_pct": 25.0,
@@ -1108,7 +1108,7 @@ def test_hourly_chart_model_without_daily_data_ranks_and_collapses_other():
     })()""")["result"]
     assert out["cols"] == 24
     assert out["segs"] == [
-        {"label": "a", "color": "#1b58b0"},
-        {"label": "b", "color": "#c94b10"},
+        {"label": "a", "color": "#2a78d6"},
+        {"label": "b", "color": "#eb6834"},
     ]
     assert [m["label"] for m in out["col1"]] == ["a", "b"]

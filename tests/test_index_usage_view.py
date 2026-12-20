@@ -114,8 +114,8 @@ def test_chart_renderer_and_palette_present():
     h = read_index()
     assert "function renderUsageChart" in h
     assert "USAGE_COLORS" in h
-    assert "#1b58b0" in h   # palette present
-    assert "#8a877c" in h   # "其他" color present
+    assert "#2a78d6" in h   # palette present
+    assert "#a09c92" in h   # "其他" color present
 
 
 def test_chart_empty_state_message_present():
@@ -401,10 +401,10 @@ def test_usage_tooltip_shows_daily_total_next_to_date():
             },
         ],
         "models": [
-            {"label": "deepseek-v4.1-flash-1017", "color": "#b58a00", "grand_total": 516_880_000, "share_pct": 58.2},
-            {"label": "gpt-6.2-sol", "color": "#d25792", "grand_total": 268_850_000, "share_pct": 30.3},
-            {"label": "gemini-4-neon", "color": "#1b58b0", "grand_total": 78_890_000, "share_pct": 8.9},
-            {"label": "其他", "color": "#8a877c", "grand_total": 23_560_000, "share_pct": 2.6},
+            {"label": "deepseek-v4.1-flash-1017", "color": "#eda100", "grand_total": 516_880_000, "share_pct": 58.2},
+            {"label": "gpt-6.2-sol", "color": "#008300", "grand_total": 268_850_000, "share_pct": 30.3},
+            {"label": "gemini-4-neon", "color": "#2a78d6", "grand_total": 78_890_000, "share_pct": 8.9},
+            {"label": "其他", "color": "#a09c92", "grand_total": 23_560_000, "share_pct": 2.6},
         ],
         "all_models": [],
     }
@@ -449,7 +449,7 @@ def test_usage_tooltip_omits_daily_total_on_empty_day():
             },
         ],
         "models": [
-            {"label": "gpt-6.2-sol", "color": "#d25792", "grand_total": 1_500_000, "share_pct": 100.0},
+            {"label": "gpt-6.2-sol", "color": "#008300", "grand_total": 1_500_000, "share_pct": 100.0},
         ],
         "all_models": [],
     }

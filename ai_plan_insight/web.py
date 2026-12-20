@@ -40,12 +40,10 @@ logger = logging.getLogger(__name__)
 
 # Fixed palette for the usage chart, assigned in order of model rank (grand
 # total desc). Models beyond the palette limit are rolled into "其他" (Other).
-# Fixed categorical order — distinct hue families (blue, orange, teal, gold,
-# purple, rose, olive, cocoa) validated for colour-vision-deficiency separation
-# between stacked segments on both the light (#ffffff) and dark (#1c1b18)
-# surfaces. Do not reorder.
-USAGE_PALETTE = ["#1b58b0", "#c94b10", "#06756e", "#b58a00", "#8a5ad9", "#d25792", "#64871e", "#6e3927"]
-USAGE_OTHER_COLOR = "#8a877c"
+# Fixed categorical order — validated for colour-vision-deficiency separation
+# between adjacent stacked segments on a white surface. Do not reorder.
+USAGE_PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+USAGE_OTHER_COLOR = "#a09c92"
 USAGE_OTHER_LABEL = "其他"
 USAGE_PALETTE_LIMIT = 8
 

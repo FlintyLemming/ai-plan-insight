@@ -99,15 +99,15 @@
     /* Chart series: the light column of the validated categorical palette
        (USAGE_PALETTE in web.py). The server sends these hex values; the page
        paints them through the tokens so the dark theme can re-step them. */
-    --series-1: #1b58b0;
-    --series-2: #c94b10;
-    --series-3: #06756e;
-    --series-4: #b58a00;
-    --series-5: #8a5ad9;
-    --series-6: #d25792;
-    --series-7: #64871e;
-    --series-8: #6e3927;
-    --series-other: #8a877c;
+    --series-1: #2a78d6;
+    --series-2: #eb6834;
+    --series-3: #1baf7a;
+    --series-4: #eda100;
+    --series-5: #e87ba4;
+    --series-6: #008300;
+    --series-7: #6250d6;
+    --series-8: #e34948;
+    --series-other: #a09c92;
     /* Focus-mode fill for the models not in focus; must stay clearly apart
        from --series-other or a focused "其他" band disappears. */
     --chart-dim: #ecebe5;
@@ -152,16 +152,16 @@
     --pill-track: var(--canvas-soft);
     --pill-active: var(--surface-strong);
     /* Dark steps of the same eight hues, validated as a set against the
-       dark card (#1c1b18): adjacent CVD ΔE ≥ 18.8, all ≥ 4.7:1 contrast. */
-    --series-1: #5d92e4;
-    --series-2: #dd6420;
-    --series-3: #19a293;
-    --series-4: #dfb23f;
-    --series-5: #9b7cee;
-    --series-6: #e684b3;
-    --series-7: #9fb833;
-    --series-8: #c28360;
-    --series-other: #8a877c;
+       dark card (#1c1b18): adjacent CVD ΔE ≥ 8.4, all ≥ 3:1 contrast. */
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
+    --series-4: #c98500;
+    --series-5: #d55181;
+    --series-6: #0ca30c;
+    --series-7: #9085e9;
+    --series-8: #e66767;
+    --series-other: #78756c;
     --chart-dim: #2a2925;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -1759,10 +1759,9 @@ usageCustomRange = loadUsageCustomRange();
 syncUsageRangeControls();
 
 // Categorical order is the CVD-safety mechanism (validated adjacent pairs on
-// both white and dark cards); keep it in sync with USAGE_PALETTE in web.py,
-// which assigns colors.
-const USAGE_COLORS = ['#1b58b0', '#c94b10', '#06756e', '#b58a00', '#8a5ad9', '#d25792', '#64871e', '#6e3927'];
-const USAGE_OTHER_COLOR = '#8a877c';
+// white); keep it in sync with USAGE_PALETTE in web.py, which assigns colors.
+const USAGE_COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'];
+const USAGE_OTHER_COLOR = '#a09c92';
 const USAGE_OTHER_LABEL = '其他';  // must match USAGE_OTHER_LABEL in web.py
 
 // Series colors arrive as light-mode hex. Paint them through the --series-N

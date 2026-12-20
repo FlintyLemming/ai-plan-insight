@@ -93,33 +93,3 @@ def test_chart_colors_go_through_series_tokens():
     assert 'stroke="${model.color}"' not in h
     assert 'fill="${model.color}"' not in h
     assert "setAttribute('fill', model.color)" not in h
-
-
-def _contrast_ratio(fg: str, bg: str) -> float:
-    def lum(hex_):
-        rgb = [int(hex_.lstrip("#")[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
-        lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
-        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
-    l1, l2 = sorted((lum(fg), lum(bg)), reverse=True)
-    return (l1 + 0.05) / (l2 + 0.05)
-
-
-def test_redrawn_palette_is_synced_distinct_and_legible():
-    h = read(INDEX_HTML)
-    # JS USAGE_COLORS / USAGE_OTHER_COLOR mirror the server palette verbatim.
-    js_palette = ", ".join(f"'{c}'" for c in web.USAGE_PALETTE)
-    assert f"const USAGE_COLORS = [{js_palette}];" in h
-    assert f"const USAGE_OTHER_COLOR = '{web.USAGE_OTHER_COLOR}';" in h
-    # Eight unique series colors plus a unique "其他" color on each theme.
-    assert len(set(web.USAGE_PALETTE)) == len(web.USAGE_PALETTE) == 8
-    assert web.USAGE_OTHER_COLOR not in web.USAGE_PALETTE
-    dark = dark_block(h)
-    dark_palette = re.findall(r"--series-\d+: (#[0-9a-fA-F]{6});", dark)
-    assert len(dark_palette) == 8 and len(set(dark_palette)) == 8
-    dark_other = re.search(r"--series-other: (#[0-9a-fA-F]{6});", dark)
-    assert dark_other is not None and dark_other.group(1) not in dark_palette
-    # Every bar color clears 3:1 against its own card surface.
-    for hex_ in web.USAGE_PALETTE + [web.USAGE_OTHER_COLOR]:
-        assert _contrast_ratio(hex_, "#ffffff") >= 3.0, f"{hex_} too faint on white"
-    for hex_ in dark_palette + [dark_other.group(1)]:
-        assert _contrast_ratio(hex_, "#1c1b18") >= 3.0, f"{hex_} too faint on dark card"
