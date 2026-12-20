@@ -168,8 +168,8 @@ def make_daily_fixture():
             },
         ],
         "models": [
-            {"label": "gpt-6.2-sol", "color": "#008300", "grand_total": 3_000_000, "share_pct": 66.7},
-            {"label": "其他", "color": "#a09c92", "grand_total": 1_500_000, "share_pct": 33.3},
+            {"label": "gpt-6.2-sol", "color": "#d25792", "grand_total": 3_000_000, "share_pct": 66.7},
+            {"label": "其他", "color": "#8a877c", "grand_total": 1_500_000, "share_pct": 33.3},
         ],
         "all_models": [],
         "sources": [
@@ -530,15 +530,15 @@ def test_hourly_panel_renders_chart_summary_and_other_rollup():
     assert ">00</text>" in chart and ">02</text>" in chart
     # same model colors as the daily chart; unknown hourly labels collapse to 其他
     assert r["model"]["segments"] == [
-        {"label": "gpt-6.2-sol", "color": "#008300"},
-        {"label": "其他", "color": "#a09c92"},
+        {"label": "gpt-6.2-sol", "color": "#d25792"},
+        {"label": "其他", "color": "#8a877c"},
     ]
     assert [m["label"] for m in r["model"]["col9"]] == ["gpt-6.2-sol", "其他"]
     assert {m["label"] for m in r["model"]["col9"]} == {"gpt-6.2-sol", "其他"}
     # hourly bars carry data-model and the series token; 其他 merges into one band
     assert 'data-model="gpt-6.2-sol"' in chart
     assert 'data-model="其他"' in chart
-    assert 'style="--seg:var(--series-6)"' in chart  # #008300 -> series-6
+    assert 'style="--seg:var(--series-6)"' in chart  # #d25792 -> series-6
     assert 'style="--seg:var(--series-other)"' in chart
     # no hourly column-selection overlay remains after removing hour filtering
     assert "usage-selected-col" not in chart
@@ -714,40 +714,226 @@ def test_selection_closes_when_day_drops_out_of_range():
     assert out["result"] == {"date": None, "hidden": True}
 
 
-@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
-def test_clicking_hour_column_has_no_selection_or_event_request():
+def make_scoped_fixture():
+    """Daily fixture whose full-range all_models differs from the day/hour rows."""
     fixture = make_daily_fixture()
+    fixture["all_models"] = [
+        {
+            "label": "range-only-model", "color": "#64871e",
+            "input_tokens": 9_000_000, "output_tokens": 0,
+            "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0,
+            "grand_total": 9_000_000, "share_pct": 75.0,
+            "cost_usd": 12.34, "cost_partial": False,
+        },
+        {
+            "label": "gpt-6.2-sol", "color": "#d25792",
+            "input_tokens": 3_000_000, "output_tokens": 0,
+            "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0,
+            "grand_total": 3_000_000, "share_pct": 25.0,
+            "cost_usd": 5.67, "cost_partial": False,
+        },
+    ]
+    return fixture
+
+
+def _hour_rect(idx: int) -> str:
+    return (
+        "{ getAttribute(n) { return n === 'data-idx' ? '" + str(idx) + "' : null; }, "
+        "closest(sel) { return sel === '.usage-hourly-hover' ? this : null; } }"
+    )
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_day_and_hour_selection_scope_model_details_table():
+    fixture = make_scoped_fixture()
+    hourly = make_hourly_fixture(has_events=True)
+    out = run_drilldown_js(
+        """(async () => {
+          renderUsageChart(fixture);
+          const fullTable = element('usage-table-container').innerHTML;
+          selectUsageDay('2026-12-19');
+          await new Promise(r => setTimeout(r, 5));
+          const dayTable = element('usage-table-container').innerHTML;
+          const hourRect9 = __RECT9__;
+          element('usage-hourly-panel').listeners.click[0]({ target: hourRect9 });
+          const hour9Sel = selectedHour;
+          const hour9Chart = element('usage-hourly-chart-container').innerHTML;
+          const hour9Table = element('usage-table-container').innerHTML;
+          const hourRect21 = __RECT21__;
+          element('usage-hourly-panel').listeners.click[0]({ target: hourRect21 });
+          const hour21Sel = selectedHour;
+          const hour21Chart = element('usage-hourly-chart-container').innerHTML;
+          const hour21Table = element('usage-table-container').innerHTML;
+          // Clicking the same hour again clears back to the day aggregate.
+          element('usage-hourly-panel').listeners.click[0]({ target: hourRect21 });
+          const clearedSel = selectedHour;
+          const clearedChart = element('usage-hourly-chart-container').innerHTML;
+          const clearedTable = element('usage-table-container').innerHTML;
+          return {
+            fullTable, dayTable, hour9Sel, hour9Chart, hour9Table,
+            hour21Sel, hour21Chart, hour21Table,
+            clearedSel, clearedChart, clearedTable,
+          };
+        })()""".replace("__RECT9__", _hour_rect(9)).replace("__RECT21__", _hour_rect(21)),
+        fixture=fixture,
+        fetches={"/api/usage/hourly?date=2026-12-19": hourly},
+    )
+    r = out["result"]
+    # Full-range table before drilling down.
+    assert "range-only-model" in r["fullTable"]
+    assert "按总用量排序 · 悬停一行可在图中定位" in r["fullTable"]
+    assert "usage-table-scope-badge" not in r["fullTable"]
+
+    # Opening a day scopes the table to that day's aggregate (cost is —).
+    assert "range-only-model" not in r["dayTable"]
+    assert "gpt-6.2-sol" in r["dayTable"] and "其他" in r["dayTable"]
+    assert "2026-12-19 周六" in r["dayTable"]
+    assert "仅显示该日各模型汇总" in r["dayTable"]
+    assert "查看全部" in r["dayTable"]
+    assert '<td class="num col-cost">—</td>' in r["dayTable"]
+
+    # Selecting hour 9 highlights the column and scopes the table to that hour.
+    assert r["hour9Sel"] == 9
+    assert "usage-hourly-selected-col" in r["hour9Chart"]
+    assert 'data-selected-idx="9"' in r["hour9Chart"]
+    assert "2026-12-19 09:00" in r["hour9Table"]
+    assert "仅显示该小时各模型用量" in r["hour9Table"]
+    assert 'data-scope-action="day"' in r["hour9Table"] and "返回当日" in r["hour9Table"]
+    assert "range-only-model" not in r["hour9Table"]
+    assert 'data-model="gpt-6.2-sol"' in r["hour9Table"]
+    assert 'data-model="其他"' in r["hour9Table"]
+    assert ">0.30 M</td>" in r["hour9Table"]
+    assert ">0.20 M</td>" in r["hour9Table"]
+    assert '<td class="num col-cost">—</td>' in r["hour9Table"]
+
+    # Switching to hour 21 replaces the rows with hour 21 only.
+    assert r["hour21Sel"] == 21
+    assert 'data-selected-idx="21"' in r["hour21Chart"]
+    assert "2026-12-19 21:00" in r["hour21Table"]
+    assert ">1.50 M</td>" in r["hour21Table"]
+    assert 'data-model="其他"' not in r["hour21Table"]
+
+    # Clicking the selected hour again clears back to the day aggregate.
+    assert r["clearedSel"] is None
+    assert "usage-hourly-selected-col" not in r["clearedChart"]
+    assert "2026-12-19 09:00" not in r["clearedTable"] and "2026-12-19 21:00" not in r["clearedTable"]
+    assert "2026-12-19 周六" in r["clearedTable"]
+    assert "其他" in r["clearedTable"]
+    assert "range-only-model" not in r["clearedTable"]
+    # Never calls the removed per-message event list endpoint.
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_hour_scope_back_empty_hour_and_close_restore_table():
+    fixture = make_scoped_fixture()
     hourly = make_hourly_fixture(has_events=True)
     out = run_drilldown_js(
         """(async () => {
           renderUsageChart(fixture);
           selectUsageDay('2026-12-19');
           await new Promise(r => setTimeout(r, 5));
-          const before = element('usage-hourly-chart-container').innerHTML;
-          const hourRect = {
-            getAttribute(n) { return n === 'data-idx' ? '9' : null; },
-            closest(sel) { return sel === '.usage-hourly-hover' ? this : null; },
-          };
-          element('usage-hourly-panel').listeners.click[0]({ target: hourRect });
-          await new Promise(r => setTimeout(r, 5));
-          const after = element('usage-hourly-chart-container').innerHTML;
-          return {
+          // Hour 10 is empty in the fixture.
+          element('usage-hourly-panel').listeners.click[0]({ target: __RECT10__ });
+          const emptySel = selectedHour;
+          const emptyTable = element('usage-table-container').innerHTML;
+          // 返回当日 action clears the hour selection.
+          selectHour(null);
+          const afterBackSel = selectedHour;
+          const afterBackTable = element('usage-table-container').innerHTML;
+          // Select an hour again, then close the whole drill-down.
+          element('usage-hourly-panel').listeners.click[0]({ target: __RECT9__ });
+          closeUsageDrilldown();
+          const afterClose = {
+            date: selectedUsageDate,
+            hour: selectedHour,
             hidden: element('usage-hourly-panel').hidden,
-            selected: selectedUsageDate,
-            unchanged: before === after,
-            chartHtml: after,
-            eventsCalls: fetchCalls.filter(c => c.url.startsWith('/api/usage/events')).length,
+            table: element('usage-table-container').innerHTML,
           };
-        })()""",
+          return { emptySel, emptyTable, afterBackSel, afterBackTable, afterClose };
+        })()""".replace("__RECT10__", _hour_rect(10)).replace("__RECT9__", _hour_rect(9)),
         fixture=fixture,
         fetches={"/api/usage/hourly?date=2026-12-19": hourly},
     )
     r = out["result"]
-    assert r["hidden"] is False
-    assert r["selected"] == "2026-12-19"
-    assert r["unchanged"] is True
-    assert "usage-selected-col" not in r["chartHtml"]
-    assert r["eventsCalls"] == 0
+    assert r["emptySel"] == 10
+    assert "2026-12-19 10:00" in r["emptyTable"]
+    assert "该小时暂无用量" in r["emptyTable"]
+    assert "返回当日" in r["emptyTable"]
+    assert "<tr data-model=" not in r["emptyTable"]
+
+    assert r["afterBackSel"] is None
+    assert "2026-12-19 周六" in r["afterBackTable"]
+    assert "其他" in r["afterBackTable"]
+    assert "2026-12-19 10:00" not in r["afterBackTable"]
+
+    assert r["afterClose"]["date"] is None
+    assert r["afterClose"]["hour"] is None
+    assert r["afterClose"]["hidden"] is True
+    assert "range-only-model" in r["afterClose"]["table"]
+    assert "按总用量排序 · 悬停一行可在图中定位" in r["afterClose"]["table"]
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_legacy_day_scopes_table_to_day_aggregate():
+    fixture = make_scoped_fixture()
+    hourly = make_hourly_fixture(has_events=False, date="2026-12-18")
+    out = run_drilldown_js(
+        """(async () => {
+          renderUsageChart(fixture);
+          selectUsageDay('2026-12-18');
+          await new Promise(r => setTimeout(r, 5));
+          return {
+            table: element('usage-table-container').innerHTML,
+            hour: selectedHour,
+          };
+        })()""",
+        fixture=fixture,
+        fetches={"/api/usage/hourly?date=2026-12-18": hourly},
+    )
+    r = out["result"]
+    assert r["hour"] is None
+    assert "2026-12-18 周五" in r["table"]
+    assert "仅显示该日各模型汇总" in r["table"]
+    assert "gpt-6.2-sol" in r["table"]
+    assert "range-only-model" not in r["table"]
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
+def test_auto_refresh_preserves_selected_hour_scope():
+    fixture = make_scoped_fixture()
+    hourly = make_hourly_fixture(has_events=True)
+    out = run_drilldown_js(
+        """(async () => {
+          renderUsageChart(fixture);
+          selectUsageDay('2026-12-19');
+          await new Promise(r => setTimeout(r, 5));
+          element('usage-hourly-panel').listeners.click[0]({ target: __RECT9__ });
+          const before = {
+            hour: selectedHour,
+            table: element('usage-table-container').innerHTML,
+          };
+          refreshUsageChart();
+          await new Promise(r => setTimeout(r, 10));
+          return {
+            before,
+            afterHour: selectedHour,
+            afterTable: element('usage-table-container').innerHTML,
+          };
+        })()""".replace("__RECT9__", _hour_rect(9)),
+        fixture=fixture,
+        fetches={
+            "/api/usage/timeseries?days=90": fixture,
+            "/api/usage/hourly?date=2026-12-19": hourly,
+        },
+    )
+    r = out["result"]
+    assert r["before"]["hour"] == 9
+    assert r["afterHour"] == 9
+    assert "2026-12-19 09:00" in r["afterTable"]
+    assert ">0.30 M</td>" in r["afterTable"]
+    assert not any("/api/usage/events" in c["url"] for c in out["fetchCalls"])
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is needed for dashboard JS tests")
@@ -922,7 +1108,7 @@ def test_hourly_chart_model_without_daily_data_ranks_and_collapses_other():
     })()""")["result"]
     assert out["cols"] == 24
     assert out["segs"] == [
-        {"label": "a", "color": "#2a78d6"},
-        {"label": "b", "color": "#eb6834"},
+        {"label": "a", "color": "#1b58b0"},
+        {"label": "b", "color": "#c94b10"},
     ]
     assert [m["label"] for m in out["col1"]] == ["a", "b"]
