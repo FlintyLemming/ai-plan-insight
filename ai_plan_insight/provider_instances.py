@@ -26,7 +26,7 @@ from .provider_registry import (
     get_push_request_model,
     get_type_display_name,
 )
-from . import provider_v2_store, quota_history
+from . import cycle_model_usage, provider_v2_store, quota_history
 
 logger = logging.getLogger(__name__)
 
@@ -488,12 +488,14 @@ class V2RuntimeManager:
 
     def get_usage_v2(self) -> list[dict]:
         now = datetime.now().astimezone()
+        alias_lookup = self._config.alias_lookup
         result = []
         for iid, card in self._usage_items(now):
             cfg = self._config.providers[iid]
             d = card.model_dump()
             for limit in d["limits"]:
                 limit["daily_usage"] = None
+                limit["cycle_model_usage"] = None
             d["instance_id"] = iid
             d["type"] = cfg.type
             d["instance_label"] = cfg.label
@@ -513,6 +515,22 @@ class V2RuntimeManager:
                             quota_history.window_key(limit), quota_history.unavailable(now),
                         )
                         serialized["daily_usage"] = summary.model_dump()
+            if not card.error and any(
+                cycle_model_usage.cycle_usage_family(cfg.type, limit) is not None
+                and cycle_model_usage.cycle_window(limit, now) is not None
+                for limit in card.limits
+            ):
+                try:
+                    with closing(self._conn()) as conn:
+                        cycle_summaries = cycle_model_usage.cycle_model_usage_for_limits(
+                            conn, cfg.type, card.limits, alias_lookup, now,
+                        )
+                except sqlite3.Error as exc:
+                    logger.warning("cycle model usage read failed for %s: %s", iid, exc)
+                    cycle_summaries = []
+                for summary, serialized in zip(cycle_summaries, d["limits"]):
+                    if summary is not None:
+                        serialized["cycle_model_usage"] = summary.model_dump()
             result.append(d)
         return result
 

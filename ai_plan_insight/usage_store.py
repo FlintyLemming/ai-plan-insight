@@ -1076,6 +1076,77 @@ def query_hourly(
     }
 
 
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _utc8_date_from_ms(ts_ms: int) -> date:
+    """Convert positive epoch milliseconds to a UTC+8 calendar date safely on all platforms."""
+    return (_EPOCH_UTC + timedelta(milliseconds=ts_ms)).astimezone(UTC8).date()
+
+
+def query_model_usage_in_window(
+    conn: sqlite3.Connection,
+    start_ms: int,
+    end_ms: int,
+    *,
+    source_ids: Sequence[str] | None = None,
+) -> list[tuple[str, int]]:
+    """Aggregate 5-category token totals per raw `model_id` in `[start_ms, end_ms)`.
+
+    Rows with `ts_ms == 0` carry no timestamp and are always excluded.
+    Bounds `date BETWEEN` with a ±1 day UTC+8 safety margin so SQLite scans
+    the covering index `idx_usage_event_date_hourly` without boundary misses.
+
+    `source_ids`:
+      - `None`: aggregate across all sources (consistent with the Usage tab).
+      - empty sequence (`()` / `[]`): return `[]` cleanly without SQL.
+      - non-empty sequence: restrict to `source_id IN (?, ...)`.
+
+    Returns un-aliased `(raw_model_id, total_tokens)` pairs with
+    `total_tokens > 0`, sorted by `(-total_tokens, raw_model_id)`.
+    """
+    if source_ids is not None:
+        if isinstance(source_ids, (str, bytes)):
+            raise TypeError("source_ids must be a sequence of source IDs, not a string")
+        source_list = list(dict.fromkeys(source_ids))
+        if not source_list:
+            return []
+    else:
+        source_list = None
+
+    effective_start_ms = max(int(start_ms), 1)
+    end_ms_int = int(end_ms)
+    if end_ms_int <= effective_start_ms:
+        return []
+
+    start_date = (_utc8_date_from_ms(effective_start_ms) - timedelta(days=1)).isoformat()
+    end_date = (_utc8_date_from_ms(end_ms_int) + timedelta(days=1)).isoformat()
+
+    clauses = [
+        "date BETWEEN ? AND ?",
+        "ts_ms >= ?",
+        "ts_ms < ?",
+    ]
+    params: list[Any] = [start_date, end_date, effective_start_ms, end_ms_int]
+    if source_list is not None:
+        placeholders = ", ".join("?" for _ in source_list)
+        clauses.append(f"source_id IN ({placeholders})")
+        params.extend(source_list)
+
+    where = " AND ".join(clauses)
+    rows = conn.execute(
+        "SELECT model_id, "
+        "COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0) "
+        "+ COALESCE(SUM(cache_read_tokens), 0) + COALESCE(SUM(cache_write_tokens), 0) "
+        "+ COALESCE(SUM(reasoning_tokens), 0) AS total "
+        f"FROM usage_event WHERE {where} "
+        "GROUP BY model_id HAVING total > 0 "
+        "ORDER BY total DESC, model_id",
+        params,
+    ).fetchall()
+    return [(model_id, int(total)) for model_id, total in rows]
+
+
 def query_event_list(
     conn: sqlite3.Connection,
     day: str,

@@ -763,6 +763,37 @@
     font-size: 12px;
     color: var(--ink);
   }
+  .cycle-model-usage {
+    margin-top: 8px;
+    padding-left: 10px;
+    border-left: 1px solid var(--hairline);
+  }
+  .cycle-model-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 2px 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--body);
+  }
+  .cycle-model-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    color: var(--ink);
+  }
+  .cycle-model-tokens {
+    flex-shrink: 0;
+    white-space: nowrap;
+    text-align: right;
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    color: var(--body);
+  }
 
   /* ---- Error states ---- */
   .error-card {
@@ -2985,6 +3016,24 @@ function dailyQuotaLabel(d) {
   return `${day} ${d.estimated ? '≈ ' : ''}${formatQuotaPercent(d.percent)}`;
 }
 
+function renderCycleModelUsage(l) {
+  const usage = l && l.cycle_model_usage;
+  if (!usage || !Array.isArray(usage.models) || usage.models.length === 0) return '';
+  const rows = usage.models
+    .filter(item =>
+      item && typeof item.model === 'string' && item.model.trim() !== ''
+      && typeof item.total_tokens === 'number'
+      && Number.isFinite(item.total_tokens) && item.total_tokens > 0
+    )
+    .map(item => {
+      const name = escapeHtml(item.model);
+      const tokens = escapeHtml(formatCycleTokens(item.total_tokens));
+      return `<div class="cycle-model-row"><span class="cycle-model-name" title="${name}">${name}</span><span class="cycle-model-tokens">${tokens}</span></div>`;
+    })
+    .join('');
+  return rows ? `<div class="cycle-model-usage">${rows}</div>` : '';
+}
+
 function renderDailyQuota(l, label, spaced = false) {
   const d = l.daily_usage;
   const pct = limitPercent(l);
@@ -3002,6 +3051,7 @@ function renderDailyQuota(l, label, spaced = false) {
   const detailsHtml = (l.usage_details || []).map(row =>
     `<div class="detail-row"><span>${escapeHtml(row.model_code)}</span><span>${escapeHtml(row.usage)}</span></div>`
   ).join('');
+  const cycleModelsHtml = renderCycleModelUsage(l);
   return `<div class="limit-row daily-quota-row${spaced ? ' limit-row-spaced' : ''}">
     <div class="limit-label daily-quota-label">
       <span>${escapeHtml(label)}</span>
@@ -3015,6 +3065,7 @@ function renderDailyQuota(l, label, spaced = false) {
     </div>
     ${l.reset_time ? `<div class="limit-meta">${formatReset(l.reset_time)}</div>` : ''}
     ${amount ? `<div class="limit-meta daily-quota-amount">${escapeHtml(amount)}</div>` : ''}
+    ${cycleModelsHtml}
     ${detailsHtml ? `<div class="limit-details">${detailsHtml}</div>` : ''}
   </div>`;
 }
@@ -3344,6 +3395,13 @@ function formatTokens(n) {
   return (n / 1000000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' M';
 }
 
+function formatCycleTokens(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return '0.00 M';
+  if (num < 10000) return '<0.01 M';
+  return formatTokens(num);
+}
+
 function formatUsd(v) {
   if (v === null || v === undefined) return '—';
   if (v > 0 && v < 0.01) return '<$0.01';
@@ -3462,6 +3520,7 @@ function renderCard(data) {
           <span class="bar-pace" style="left:${elapsed.toFixed(2)}%" aria-hidden="true"></span>
         </div>`}
         ${l.reset_time ? `<div class="limit-meta">${formatReset(l.reset_time)}</div>` : ''}
+        ${renderCycleModelUsage(l)}
         ${detailsHtml ? `<div class="limit-details">${detailsHtml}</div>` : ''}
       </div>`;
   }).join('');

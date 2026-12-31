@@ -21,6 +21,17 @@ class DailyQuotaUsageResponse(BaseModel):
     reset: bool = False
 
 
+class CycleModelUsageItem(BaseModel):
+    model: str
+    total_tokens: int
+
+
+class CycleModelUsageResponse(BaseModel):
+    cycle_start: str
+    cycle_end: str
+    models: list[CycleModelUsageItem] = []
+
+
 class LimitResponse(BaseModel):
     duration: int
     time_unit: str
@@ -34,6 +45,7 @@ class LimitResponse(BaseModel):
     # the time-progress tick.
     window_seconds: int | None = None
     daily_usage: DailyQuotaUsageResponse | None = None
+    cycle_model_usage: CycleModelUsageResponse | None = None
 
 
 class TokenUsageResponse(BaseModel):
